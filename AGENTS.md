@@ -16,7 +16,7 @@ There's no deploy workflow. `gh-pages` is updated by hand, and every push to it 
 ## The rule for `gh-pages`
 
 - Changes only inside `uat/` are previews and don't need approval. Fictional data only, because it's public (just hidden from search).
-- Anything else on `gh-pages` is a production release and needs Erick to approve that specific release.
+- Anything else on `gh-pages` goes through a release PR into `gh-pages` (or `main` for the homepage source). Erick merging it is the approval.
 - Never remove or break `CNAME`, the root `404.html` (it routes DealStack memo links), or another app's folder.
 
 ## Alfred (`gh-pages`, `alfred/`)
