@@ -1,0 +1,62 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <meta name="robots" content="noindex, nofollow" />
+    <meta name="theme-color" content="#f7f5ee" />
+    <link rel="icon" type="image/png" href="/favicon.png" />
+    <title>Divergent Capital UAT</title>
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Instrument+Serif&family=Inter:wght@400;500;600&display=swap" rel="stylesheet">
+    <style>
+      :root { --bg: #f7f5ee; --ink: #1c1b18; --muted: #6b6860; --line: #e2ded2; --card: #fffdf7; --tag: #ece7d8; }
+      @media (prefers-color-scheme: dark) {
+        :root { --bg: #151513; --ink: #f1eee6; --muted: #a29e93; --line: #2c2b27; --card: #1c1b18; --tag: #2c2b27; }
+      }
+      * { box-sizing: border-box; }
+      body { margin: 0; background: var(--bg); color: var(--ink); font: 16px/1.5 Inter, system-ui, sans-serif; }
+      main { max-width: 640px; margin: 0 auto; padding: 40px 16px 64px; }
+      .banner { display: inline-block; font-size: 12px; font-weight: 600; letter-spacing: .08em; text-transform: uppercase; background: #d9a400; color: #1c1b18; padding: 4px 10px; border-radius: 999px; }
+      h1 { font-family: "Instrument Serif", Georgia, serif; font-weight: 400; font-size: 40px; line-height: 1.1; margin: 16px 0 8px; }
+      p.lead { color: var(--muted); margin: 0 0 28px; }
+      ul { list-style: none; padding: 0; margin: 0; display: grid; gap: 12px; }
+      a.card, div.card { display: block; text-decoration: none; color: inherit; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 16px 18px; }
+      a.card:hover { border-color: var(--muted); }
+      .row { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; }
+      .name { font-weight: 600; }
+      .tag { font-size: 12px; color: var(--muted); background: var(--tag); padding: 2px 8px; border-radius: 999px; white-space: nowrap; }
+      .note { color: var(--muted); font-size: 14px; margin-top: 4px; }
+      footer { margin-top: 32px; color: var(--muted); font-size: 13px; }
+    </style>
+  </head>
+  <body>
+    <main>
+      <span class="banner">UAT · not production</span>
+      <h1>Previews for review</h1>
+      <p class="lead">Work in progress, with fictional data only. Production lives at <a href="/">divergentcapitalllc.com</a>.</p>
+      <ul>
+        <li>
+          <a class="card" href="https://personal-cfo-uat.humorousgleam2.chatgpt.site/">
+            <div class="row"><span class="name">Personal CFO</span><span class="tag">Sign-in required</span></div>
+            <div class="note">Private UAT Site, deployed from the <code>uat</code> branch.</div>
+          </a>
+        </li>
+        <li>
+          <a class="card" href="/uat/dealstack/">
+            <div class="row"><span class="name">Real Estate Portfolio</span><span class="tag">In review</span></div>
+            <div class="note">DealStack preview. Sample data. Sign-in isn't set up here yet.</div>
+          </a>
+        </li>
+        <li>
+          <div class="card">
+            <div class="row"><span class="name">Alfred</span><span class="tag">Nothing in review</span></div>
+            <div class="note">Previews publish to /uat/alfred/.</div>
+          </div>
+        </li>
+      </ul>
+      <footer>The AI publishing a preview updates this page.</footer>
+    </main>
+  </body>
+</html>
