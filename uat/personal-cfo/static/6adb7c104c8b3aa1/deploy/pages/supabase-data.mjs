@@ -50,6 +50,8 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
 
   let record = null;
   let master = null;
+  // Private forecast overlay (#21), read-only. Older databases may not have the table yet.
+  let activeDraft = draft;
 
   const saved = () => ({ inputs: record?.inputs ?? {}, decision: record?.decision ?? null,
     change: record?.change_summary ?? null, lastSnapshot: record?.dealstack_snapshot ?? null });
@@ -60,11 +62,13 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
       ? { ...unavailable, rentalStatus: 'stale', lastRentalSnapshot: lastSnapshot.snapshot.snapshotAsOf, properties: lastSnapshot.snapshot.properties }
       : unavailable;
   };
-  const data = review => review && fixtures.reviewData ? fixtures.reviewData(review) : inputData(saved().inputs, snapshot(), live, draft, sample);
+  const data = review => review && fixtures.reviewData ? fixtures.reviewData(review) : inputData(saved().inputs, snapshot(), live, activeDraft, sample);
 
   return {
     async load() {
-      [record, master] = await Promise.all([one('owner_records'), one('master_data')]);
+      const [records, masterRow, settings] = await Promise.all([one('owner_records'), one('master_data'), one('owner_settings').catch(() => null)]);
+      [record, master] = [records, masterRow];
+      if (settings?.forecast_draft) activeDraft = settings.forecast_draft;
       const empty = !record || Object.keys(record.inputs ?? {}).length === 0;
       if (empty) {
         const pending = await one('pending_owner_import');
@@ -90,7 +94,7 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
       const next = normalizeInputs(form, before);
       const nextSnapshot = live && next.asOf !== saved().inputs.asOf ? unavailable : snapshot();
       const change = compareChanges(evaluate(before).baseline,
-        evaluate(inputData(next, nextSnapshot, live, draft, sample)).baseline, next.asOf, before.asOf);
+        evaluate(inputData(next, nextSnapshot, live, activeDraft, sample)).baseline, next.asOf, before.asOf);
       const updated = await write('owner_records', record, { inputs: next, change_summary: change && JSON.parse(change) });
       if (!updated) return staleMessage;
       record = updated;
