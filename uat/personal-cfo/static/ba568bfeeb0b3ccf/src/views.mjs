@@ -1,0 +1,860 @@
+import { assumptions, countedSpending, loans, monthLabel, money as formatMoney, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
+import { payoffMonthLabel, payoffProjection, payoffTimeline } from '../assets/payoff.mjs';
+
+const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
+const e = escape;
+const words = value => value.replace(/[A-Z]/g, c => ' ' + c.toLowerCase()).replace(/^./, c => c.toUpperCase());
+const money = value => Number.isFinite(value) ? formatMoney(value) : 'Pending inputs';
+const pct = value => Number.isFinite(value) ? (value * 100).toFixed(1) + '%' : 'Pending inputs';
+function field(name, label, value, type = 'number') {
+  return `<label>${e(label)}<input name="${e(name)}" data-type="${type}" type="${type}" value="${e(value)}"${type === 'number' ? ' step="any" placeholder="Enter value"' : ''}></label>`;
+}
+function select(name, label, value, entries) {
+  return `<label>${e(label)}<select name="${e(name)}"><option value="">Choose…</option>${entries.map(([key, title]) => `<option value="${e(key)}"${key === value ? ' selected' : ''}>${e(title)}</option>`).join('')}</select></label>`;
+}
+const grid = body => `<div class="fields">${body}</div>`;
+const section = (title, body) => `<section class="panel"><h2>${title}</h2>${body}</section>`;
+const csrf = token => `<input type="hidden" name="csrf" value="${e(token)}">`;
+const summary = (pairs, rich = false) => `<dl>${pairs.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${v == null || v === '' ? 'Pending inputs' : rich ? v : e(v)}</dd></div>`).join('')}</dl>`;
+const cashAmount = value => Number.isFinite(value) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value) : 'Pending inputs';
+const navLinks = [['/', 'Cockpit', 'cockpit'], ['/forecast', 'Forecast', 'forecast'], ['/decisions', 'Decisions', 'decisions'], ['/inputs', 'Inputs', 'inputs']];
+const desktopLinks = [...navLinks, ['/money-flow', 'Money Flow', 'money'], ['/confidence', 'Data Confidence', 'confidence']];
+const icons = {
+  cockpit: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 15l3-3 2 2 3-5"/>',
+  forecast: '<path d="M4 19V5M4 19h16M7 15l4-4 3 2 5-6"/>',
+  decisions: '<path d="M6 5v6m0 0v8m0-8h7l5-5m-5 5 5 5M15 6h3v3m-3 7h3v-3"/>',
+  inputs: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
+  money: '<path d="M4 7h16M4 12h11m-11 5h7m5-1 2 2 3-4"/>',
+  confidence: '<path d="M12 3l7 3v5c0 4-2.5 7.5-7 10-4.5-2.5-7-6-7-10V6l7-3zm-3 9 2 2 4-4"/>'
+};
+const icon = name => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+export function layout(title, body, token, current = '/', subtitle = '', preview = true) {
+  const active = current === '/money-flow' || current === '/confidence' ? '/' : current;
+  const nav = (position, links, selected) => `<nav class="${position}" aria-label="Personal CFO">${links.map(([href, label, name]) => `<a href="${href}"${selected === href ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span></a>`).join('')}</nav>`;
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>${e(title)} · Personal CFO${preview ? ' UAT' : ''}</title><link rel="stylesheet" href="/assets/app.css"><script type="module" src="/assets/forms.js" data-bind-cfo-forms></script><script defer src="/assets/design.js"></script></head>
+  <body class="${token ? 'authenticated' : 'locked'}"><a class="skip" href="#main">Skip to content</a><div class="shell">
+    ${token ? `<aside class="desktop-sidebar">${nav('side-nav', desktopLinks, current)}</aside>` : ''}
+    <main id="main" tabindex="-1">
+    ${token ? `<div class="app-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✦</span><span><b>Personal CFO</b><small class="preview-label">${preview ? 'UAT · Fictional data' : 'Owner only'}</small></span></a><form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form></div>` : ''}
+    <header class="screen-head"><div><h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div></header>${body}</main>${token ? nav('bottom-nav', navLinks, active) : ''}
+  </div></body></html>`;
+}
+export function signIn(token, notice = '', google = false) {
+  return layout('Personal CFO', `<section class="panel login"><p>Private. Owner sign-in required.</p>${notice ? `<p role="alert">${e(notice)}</p>` : ''}<form method="post" action="/sign-in">${csrf(token)}
+  <label>Email<input autocomplete="username" name="email" type="email" required></label>
+  <label>Password<input autocomplete="current-password" name="password" type="password" required></label><button>Sign in</button></form>${google ? `<form method="post" action="/sign-in" class="oauth">${csrf(token)}<button name="provider" value="google">Continue with Google</button></form>` : ''}<a href="https://divergentcapitalllc.com/alfred/">Back to Alfred</a></section>`);
+}
+const forecastBasis = { kind: 'forecast', source: 'Personal CFO calculation engine' };
+const basisLabels = { actual: 'Verified actual', estimate: 'Estimate', assumption: 'Assumption', forecast: 'Forecast' };
+const date = (asOf, month) => month == null || !asOf ? 'Date pending' : new Intl.DateTimeFormat('en-US', {
+  month: 'long', year: 'numeric', timeZone: 'UTC'
+}).format(new Date(monthLabel(asOf, month) + '-01T00:00:00Z'));
+const chip = kind => kind && basisLabels[kind] ? `<span class="chip ${kind}">${basisLabels[kind]}</span>` : '';
+const button = (text, href, tone = '') => `<a class="btn ${tone}" href="${e(href)}">${e(text)}</a>`;
+const statusText = {
+  Ready: 'Every critical input is verified and current.',
+  'Needs verification': 'Figures exist, but some are not confirmed yet. No exact durable date is shown.',
+  'Not yet credible': 'Critical information is missing. No date is shown.'
+};
+const confidenceLink = (baseline, data) => `<a class="confidence-bar" data-status="${e(baseline.confidence.status)}" href="/confidence">
+  <span class="confidence-state"><span aria-hidden="true">◆</span> ${e(baseline.confidence.status)}</span>
+  <span class="confidence-source">${e(syncCopy(data))}</span><span class="confidence-more">Data confidence <span aria-hidden="true">→</span></span>
+</a>`;
+
+function syncCopy(data) {
+  if (data.rentalStatus === 'connected' && data.snapshotAsOf) return 'DealStack · Snapshot ' + data.snapshotAsOf;
+  if (data.rentalStatus === 'connected') return 'DealStack · Snapshot available';
+  if (data.lastRentalSnapshot) return 'DealStack disconnected · Last snapshot ' + data.lastRentalSnapshot;
+  return 'DealStack disconnected · Snapshot unavailable';
+}
+
+function traceViews(asOf) {
+  const dialogs = [];
+  function control(name, display, { basis, formula, href, linkLabel, stale } = {}) {
+    const id = 'trace-' + (dialogs.length + 1);
+    const met = basis === forecastBasis ? { ...basis, asOf } : basis;
+    dialogs.push(`<dialog class="trace-sheet" id="${id}" aria-labelledby="${id}-title">
+      <div class="sheet-top"><h2 id="${id}-title">${e(name)}</h2><form method="dialog"><button class="quiet" aria-label="Close">Close</button></form></div>
+      <p class="trace-value">${e(display)} ${chip(met?.kind)}${stale ? ' <span class="chip estimate">Stale</span>' : ''}</p>
+      ${summary([['Source', met?.source || 'Source not recorded'], ['As of', met?.asOf || 'Source date not recorded'], ['How it’s calculated', formula || 'Recorded input.']])}
+      ${met?.kind === 'forecast' ? '<p class="muted">Forecast produced by the calculation engine.</p>' : ''}
+      ${href ? button(linkLabel || 'Review input', href) : ''}
+    </dialog>`);
+    return `<button type="button" class="trace-control" data-dialog="${id}" aria-label="Trace ${e(name)}"><strong>${e(display)}</strong> ${chip(met?.kind)}${stale ? ' <span class="chip estimate">Stale</span>' : ''} <span aria-hidden="true">›</span></button>`;
+  }
+  return { control, sheets: () => dialogs.join('') };
+}
+
+function changeBanner(change) {
+  if (!change?.parts?.length) return '';
+  return `<aside class="change-banner" role="status" data-change="${e(change.id)}">
+    <p>${change.parts.map(e).join(' · ')}</p><div>${button('View forecast', '/forecast')} <button type="button" class="quiet" data-dismiss-change>Dismiss</button></div>
+  </aside>`;
+}
+
+export function dates(result, asOf) {
+  return [
+    ['First crossing · forecast' + (result.confidence.status === 'Ready' ? '' : ' (unverified)'),
+      result.first != null && asOf ? monthLabel(asOf, result.first) : result.confidence.status === 'Ready' ? 'Not reached in forecast' : 'Pending forecast inputs'],
+    ['Durable independence · forecast', result.durable != null ? monthLabel(asOf, result.durable)
+      : result.confidence.status === 'Ready' ? 'No durable date in this forecast' : 'Pending verification']
+  ];
+}
+
+function dateHeadline(state, asOf) {
+  if (state.durable != null) return date(asOf, state.durable);
+  if (state.confidence?.status === 'Needs verification') return 'Date needs verification';
+  if (state.confidence?.status === 'Not yet credible') return 'Not yet credible';
+  return 'No durable date in this forecast';
+}
+function milestone(state, asOf, qualified) {
+  if (state.first == null) return '';
+  const label = qualified ? 'First 100% crossing' : 'Unverified milestone';
+  return `<div class="milestone"><span aria-hidden="true">◆</span><p><strong>${label} · ${e(date(asOf, state.first))}</strong><span>${qualified && state.durable == null ? 'Does not pass the durability test.' : 'First month with at least 100% coverage.'}</span></p></div>`;
+}
+function dateTimeline(state, asOf, horizon, preview = false) {
+  const x = month => `${2 + 96 * Math.max(0, Math.min(1, month / Math.max(1, horizon - 1)))}%`;
+  return `<figure class="timeline" aria-label="${preview ? 'Alternative' : 'Conservative forecast'} timeline">
+    <p class="timeline-durable">Durable · ${e(date(asOf, state.durable))}</p>
+    <svg height="27" aria-hidden="true"><line x1="2%" y1="14" x2="98%" y2="14" class="axis"/><line x1="2%" y1="14" x2="${x(state.durable)}" y2="14" class="progress"/>
+    <circle cx="2%" cy="14" r="4" class="start-dot"/>
+    ${state.first == null ? '' : `<svg x="${x(state.first)}" y="14" overflow="visible" class="cross-dot"><path d="M 0,-5 5,0 0,5 -5,0 Z"/></svg>`}
+    <circle cx="${x(state.durable)}" cy="14" r="9" class="timeline-glow"/><circle cx="${x(state.durable)}" cy="14" r="5" class="durable-dot"/></svg>
+    <figcaption><span>Forecast start</span>${state.first == null ? '' : `<span class="gold">◆ First crossing · ${e(date(asOf, state.first))}</span>`}</figcaption>
+  </figure>`;
+}
+
+function comparisonState(baseline, result) {
+  if (!result || result.status !== 'Costed') return 'Incomplete';
+  if (baseline.confidence.status !== 'Ready') return result.relativeMonths == null ? 'Unverified comparison'
+    : 'Unverified comparison · ' + (result.relativeMonths === 0 ? 'No change' : Math.abs(result.relativeMonths) + ' months ' + (result.relativeMonths > 0 ? 'sooner' : 'later'));
+  if (result.alternative.durable == null) return 'No durable date';
+  if (baseline.durable == null) return 'Reaches a durable date';
+  const difference = baseline.durable - result.alternative.durable;
+  return difference === 0 ? 'No improvement' : `${Math.abs(difference)} months ${difference > 0 ? 'sooner' : 'later'}`;
+}
+
+const question = (number, label) => `<h2 class="question"><span>${number}</span> ${e(label)}</h2>`;
+function ring(coverage, label = 'Coverage') {
+  const value = pct(coverage);
+  const fill = Math.max(0, Math.min(1, coverage));
+  return `<svg class="ring" viewBox="0 0 136 136" role="img" aria-label="${e(value + ' ' + label.toLowerCase())}">
+    <circle class="ring-track" cx="68" cy="68" r="55" fill="none" stroke-width="9"/>
+    <circle class="ring-value" cx="68" cy="68" r="55" fill="none" stroke-width="9" pathLength="100" stroke-dasharray="${fill * 100} 100" transform="rotate(-90 68 68)"/>
+    <text x="68" y="67" text-anchor="middle" class="ring-number">${e(value)}</text>
+    <text x="68" y="84" text-anchor="middle" class="ring-label">${e(label.toUpperCase())}</text>
+  </svg>`;
+}
+const help = '<p>From the candidate month, W-2 income is removed. Spending, liquidity above the reserve floor, required reserves, and ongoing obligations must hold for every later month.</p>';
+const durabilityHelp = () => `<details class="panel"><summary>How the durability test works</summary>${help}</details>`;
+const heroBackdrop = `<svg class="hero-net" viewBox="0 0 800 560" preserveAspectRatio="none" aria-hidden="true">
+  <g class="hero-lines"><path d="M-20 90L180 60 340 130 520 84 700 150 830 110 M-20 300L150 250 330 330 540 270 700 340 830 300 M-20 480L200 430 420 500 640 440 830 490 M180 60L150 250 200 430 M340 130L330 330 420 500 M520 84L540 270 640 440"/></g>
+  <g class="hero-nodes"><circle cx="180" cy="60" r="2.5"/><circle cx="340" cy="130" r="2.5"/><circle cx="520" cy="84" r="2.5"/><circle cx="330" cy="330" r="2.5"/><circle cx="540" cy="270" r="2.5"/><circle cx="420" cy="500" r="2.5"/></g>
+</svg>`;
+
+function savingsSummary(plan, progress) {
+  return summary([
+    [plan.estimatedBalance ? 'Financial Freedom balance (estimated)' : 'Financial Freedom balance', cashAmount(plan.balance)],
+    ['Mortgage payoff savings goal', cashAmount(plan.target)],
+    ['Remaining to save', cashAmount(progress.remaining)],
+    ...(progress.transfers != null ? [['Monthly transfers to goal before bonus or refund', String(progress.transfers)]] : []),
+    ...(progress.withDeposits != null ? [['Monthly transfers if planned deposits arrive', String(progress.withDeposits)]] : [])
+  ]);
+}
+
+function recordedBudget(position) {
+  const pairs = [
+    ['Monthly take-home pay', position?.employmentIncome],
+    ['Recorded monthly spending', position?.recordedSpending],
+    ['Irregular expenses, monthly equivalent', position?.monthlyIrregular],
+    ['Total monthly household budget', position?.monthlyBudget],
+    ['Household emergency reserve target', position?.householdEmergencyTarget],
+    ['Financial Freedom transfer', position?.savingsTransfer],
+    ['Pay left after recorded spending and savings', position?.remainingAfterTransfer],
+    ['Recorded unrestricted cash', position?.recordedCash]
+  ].filter(([, value]) => value != null);
+  return pairs.length ? summary(pairs.map(([label, value]) => [label, cashAmount(value)])) : '';
+}
+
+function plannedSavings(data) {
+  const progress = mortgageSavingsProgress(data.mortgageSavings);
+  const targetMonth = data.financialProfile?.mortgage?.targetMonth;
+  const plan = data.mortgageSavings;
+  const monthIndex = value => Number(value.slice(0, 4)) * 12 + Number(value.slice(5, 7));
+  const months = targetMonth && data.financialProfile.asOf ? monthIndex(targetMonth) - monthIndex(data.financialProfile.asOf) : null;
+  const targetBalance = months > 0 && plan?.monthlyTransfer != null ? plan.balance + months * plan.monthlyTransfer : null;
+  return progress ? section('Financial Freedom', savingsSummary(data.mortgageSavings, progress) +
+    (targetBalance != null ? summary([['Savings by ' + targetMonth + ' at the current transfer rate', cashAmount(targetBalance)]]) +
+      '<p class="muted">Uses the monthly transfer alone, before interest or extra deposits. The payoff amount at that date still needs the loan breakdown.</p>' : '') +
+    button('Review savings and property reserves', '/inputs#cash-plans')) : '';
+}
+
+function ownerFinancialProfile(data) {
+  const profile = data.financialProfile;
+  if (!profile) return '';
+  const { mortgage, cash, investments, income, goals } = profile;
+  const birth = /^(\d{4})-(0[1-9]|1[0-2])$/.exec(goals.birthMonth ?? '');
+  const target = age => birth ? 'Age ' + age + ' · ' + date((Number(birth[1]) + age) + '-' + birth[2], 0) : 'Age ' + age;
+  return section('Financial plan · owner estimates', `
+    <p class="muted">Figures as of ${e(profile.asOf)}.</p>
+    ${summary([
+      ['Cash across household and rental accounts', cashAmount(cash.total)],
+      ['Financial Freedom, included in total cash', cashAmount(cash.financialFreedom)],
+      ['Employer stock', cashAmount(investments.ups)],
+      ['Retirement accounts', cashAmount(investments.retirement)],
+      ['Retirement exposure', investments.retirementExposure?.join(', ')],
+      ['Employer retirement plan', investments.employerPlan],
+      ['Planned investment withdrawals', investments.plannedWithdrawals ? 'Planned' : 'None reported'],
+      ['Historical real estate equity', cashAmount(investments.realEstateEquity)],
+      ['Gross W-2 base salary', cashAmount(income.salary)],
+      ['Typical annual gross bonus', cashAmount(income.bonus)],
+      ['Typical gross compensation', cashAmount(income.salary + income.bonus)],
+      ['Combined annual savings and investing estimate', cashAmount(income.annualSavings)]
+    ])}
+    <h3>Goals</h3>${summary([
+      ['Primary mortgage estimated principal', cashAmount(mortgage.balance)],
+      ['Primary mortgage rate', pct(mortgage.annualRate)],
+      ['Full monthly mortgage payment', cashAmount(mortgage.fullPayment)],
+      ['Target mortgage payoff month', mortgage.targetMonth],
+      ['Financial independence target', target(goals.independenceAge)],
+      ['Free cash flow target · ' + target(goals.freeCashFlowAge), cashAmount(goals.annualFreeCashFlow)],
+      ['Of that, target income from productive assets', cashAmount(goals.annualProductiveIncome)],
+      ['Long-term projection target', target(goals.wealthProjectionAge)]
+    ])}
+    <p class="muted">Goal amounts and ages are planning targets. Projected cash flow needs the loan and recurring income details in Data Confidence.</p>
+  `);
+}
+
+function payoffCockpit(data, baseline, token) {
+  const plan = data.financialProfile.payoff;
+  const projection = payoffProjection(plan);
+  const track = payoffTimeline(plan, projection.date);
+  const balance = data.mortgageSavings?.balance ?? data.financialProfile.cash?.financialFreedom;
+  const funded = Number.isFinite(balance) && balance + plan.remaining > 0 ? balance / (balance + plan.remaining) : null;
+  const goal = Number.isFinite(funded) ? balance + plan.remaining : null;
+  const budget = baseline.position;
+  const toggle = (name, title, detail) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}" checked></label>`;
+  return layout('Cockpit', `${confidenceLink(baseline, data)}
+    <div class="cockpit-hero payoff-plan" data-payoff-plan data-payoff-start="${e(plan.start)}" data-payoff-target="${e(plan.target)}" data-payoff-remaining="${e(plan.remaining)}" data-payoff-transfer="${e(plan.salary)}" data-payoff-rentals="${e(plan.rentalAnnual)}" data-payoff-bonus="${e(plan.bonusAnnual)}">
+      ${heroBackdrop}
+      <div class="hero-in">
+        <section class="hero-section" id="funding-position">
+          ${question(1, 'Where am I now?')}
+          <div class="${funded == null ? '' : 'coverage'}">
+            ${funded == null ? '' : ring(funded, 'Goal funded')}
+            <div>
+              <p class="coverage-lead">${goal == null ? `<strong>${e(money(plan.remaining))}</strong> <span class="muted">left to fund</span>`
+                : `<strong>${e(money(balance))}</strong> <span class="muted">of</span> <strong>${e(money(goal))}</strong> <span class="muted">set aside for the mortgage</span> ${chip('estimate')}`}</p>
+              ${summary([
+                ['Left to fund', money(plan.remaining)],
+                ['Monthly funding pace', `<strong class="accent" data-payoff-monthly>${e(money(projection.monthly))}</strong>`],
+                ...[['Take-home pay', budget?.employmentIncome], ['Household budget', budget?.monthlyBudget]]
+                  .filter(([, value]) => Number.isFinite(value))
+                  .map(([label, value]) => [label, `<strong>${e(cashAmount(value))} / mo</strong>`])
+              ], true)}
+            </div>
+          </div>
+          <div class="actions">${button('See Money Flow →', '/money-flow')}${button('Review Master Data →', '/master-data', 'ghost')}</div>
+        </section>
+        <section class="hero-section" id="payoff-timing">
+          ${question(2, 'When could I fund the payoff?')}
+          <p class="date-context">Mortgage funding · Current plan</p>
+          <p class="headline" data-payoff-date aria-live="polite">${e(payoffMonthLabel(projection.date))}</p>
+          <figure class="timeline payoff-timeline" aria-label="Mortgage funding timeline">
+            <p class="timeline-durable" data-payoff-finish-label>${projection.date ? 'Estimated funding · ' + e(payoffMonthLabel(projection.date)) : 'Funding gap remains'}</p>
+            <svg height="27" aria-hidden="true">
+              <line x1="${track.start}" y1="14" x2="97%" y2="14" class="axis"/>
+              <line x1="${track.start}" y1="14" x2="${track.finish ?? track.start}" y2="14" class="progress" data-payoff-line/>
+              <circle cx="${track.start}" cy="14" r="4" class="start-dot"/>
+              ${track.target ? `<svg x="${track.target}" y="14" overflow="visible" class="cross-dot" data-payoff-marker><path d="M 0,-5 5,0 0,5 -5,0 Z"/></svg>` : ''}
+              <g data-payoff-point visibility="${projection.date ? 'visible' : 'hidden'}">
+                <circle cx="${track.finish ?? track.start}" cy="14" r="9" class="timeline-glow" data-payoff-glow/>
+                <circle cx="${track.finish ?? track.start}" cy="14" r="5" class="durable-dot" data-payoff-finish/>
+              </g>
+            </svg>
+            <figcaption><span>Plan start · ${e(payoffMonthLabel(plan.start))}</span><span class="gold">◆ Target · ${e(payoffMonthLabel(plan.target))}</span></figcaption>
+          </figure>
+          <p class="date-note">${chip('forecast')} Estimate based on the funding sources below.</p>
+          <div class="milestone"><span aria-hidden="true">◆</span><p><strong>${e(payoffMonthLabel(plan.target))} target</strong><span>Still to fund by target: <b data-payoff-gap>${e(money(projection.targetGap))}</b></span></p></div>
+          <div class="actions">${button('Open independence forecast →', '/forecast')}</div>
+        </section>
+        <section class="hero-section" id="payoff-controls">
+          ${question(3, 'What changes the date?')}
+          <div class="lever payoff-controls">
+            <h3 class="lever-heading">Mortgage funding plan</h3>
+            <p class="lever-sub">Switch a funding source on or off to update the timeline.</p>
+            ${toggle('transfer', 'W-2 transfer', money(plan.salary) + ' per month')}
+            ${toggle('rentals', 'Rental surplus after reserves', money(plan.rentalAnnual) + ' per year once reserves are funded')}
+            ${toggle('bonus', 'Bonus to savings', money(plan.bonusAnnual) + ' per year, averaged monthly')}
+            <details class="coverage-detail"><summary>Refund, reserve timing, and calculation</summary>
+              ${grid(field('rentalDelay', 'Months before rental surplus is available', 0) + field('refund', 'One-time tax refund applied to payoff', null) + field('refundMonth', 'Refund month', null, 'month'))}
+              <p class="muted small">Contributions start the following month. The estimate uses the stated savings rates. It excludes principal payments, savings interest, and refunds without an amount and month.</p>
+            </details>
+          </div>
+          <div class="actions">${button('Open Decision Lab →', '/decisions', 'primary')}</div>
+        </section>
+      </div>
+      <script type="module" src="/assets/payoff.mjs"></script>
+    </div>
+    <details class="panel payoff-details"><summary>Financial plan and goals</summary>
+      ${recordedBudget(baseline.position)}
+      ${ownerFinancialProfile(data)}
+    </details>`, token, '/', '', false);
+}
+
+export function masterDataPage(records, totals, token, saved = false) {
+  if (!records) return layout('Master Data', section('No master records loaded', '<p>Open Inputs to review the forecast records.</p>' +
+    button('Open Inputs', '/inputs')), token, '/inputs', '', false);
+  const display = (value, column) => value == null || value === '' ? 'Pending verification'
+    : column.type === 'currency' ? cashAmount(value) : String(value);
+  const computedColumn = {
+    properties: ['Annual rent', totals.annualRentByProperty],
+    accounts: ['Balance from Financial Position', totals.balancesByAsset]
+  };
+  const groups = records.sections.map(group => {
+    const computed = computedColumn[group.id];
+    return `<details class="panel" id="${e(group.id)}">
+    <summary><strong>${e(group.title)}</strong></summary>
+    <div class="table" tabindex="0"><table><thead><tr>${group.columns.map(column => `<th scope="col">${e(column.label)}</th>`).join('')}${computed ? `<th scope="col">${e(computed[0])}</th>` : ''}</tr></thead>
+    <tbody>${group.rows.map(row => `<tr>${row.map((value, index) => `<td>${e(display(value, group.columns[index]))}</td>`).join('')}${computed ? `<td>${e(cashAmount(computed[1][row[0]]))}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+    ${group.id === 'mortgage' ? summary([
+      ['Annual PITI', cashAmount(totals.annualPiti)], ['Estimated monthly escrow', cashAmount(totals.monthlyEscrow)],
+      ['Implied monthly principal and interest', cashAmount(totals.monthlyPrincipalInterest)],
+      ['Annual principal and interest avoided after payoff', cashAmount(totals.annualPrincipalInterest)]
+    ]) : ''}
+    ${group.id === 'rental-performance' ? summary([
+      ['Monthly gross rental revenue', cashAmount(totals.monthlyGrossRent)],
+      ['Implied monthly expenses and debt service', cashAmount(totals.impliedMonthlyRentalCosts)],
+      ['Estimated monthly net rental cash flow', cashAmount(totals.monthlyRentalNetEstimate)]
+    ]) : ''}
+    ${group.note ? `<p class="muted">${e(group.note)}</p>` : ''}
+    <details><summary>Edit ${e(group.title)}</summary>
+      <form data-json method="post" action="/master-data">${csrf(token)}
+        <input type="hidden" name="section" value="${e(group.id)}"><input type="hidden" name="revision" value="${e(records.revision)}">
+        ${group.rows.map((row, rowIndex) => `<fieldset><legend>${e(row[0])}</legend>${grid(row.map((value, columnIndex) => {
+          if (group.rowIds && columnIndex === 0) return '';
+          const column = group.columns[columnIndex];
+          return field(`cell.${rowIndex}.${columnIndex}`, column.label, value, column.type === 'text' ? 'text' : 'number');
+        }).join(''))}</fieldset>`).join('')}
+        <div class="form-actions"><button class="btn primary">Save section</button><p data-form-status role="status"></p></div>
+      </form>
+    </details>
+  </details>`;
+  }).join('');
+  return layout('Master Data', `
+    ${saved ? '<p class="notice" role="status">Section saved.</p>' : ''}
+    <section class="panel">
+      <h2>Financial master records</h2><p class="muted">Effective ${e(records.effectiveDate)} · Revision ${e(records.revision)}</p>
+      ${summary([
+        ['Total cash', cashAmount(totals.cash)], ['Total financial assets', cashAmount(totals.financialAssets)],
+        ['Estimated net worth', cashAmount(totals.estimatedNetWorth)], ['Annual gross compensation', cashAmount(totals.grossCompensation)],
+        ['Monthly gross rent', cashAmount(totals.monthlyGrossRent)], ['Annual gross rent', cashAmount(totals.annualGrossRent)],
+        ['Implied annual rental costs', cashAmount(totals.impliedAnnualRentalCosts)]
+      ])}
+      <div class="actions">${button('Download JSON', '/master-data.json')}${button('Open Inputs', '/inputs', 'ghost')}</div>
+      <p class="muted">Totals recalculate from the saved records. Use Inputs to review figures before applying them to the forecast.</p>
+    </section>
+    <div class="stack payoff-details">${groups}</div>`, token, '/inputs', '', false);
+}
+
+export function cockpit({ data, baseline, alternatives = [], change }, token) {
+  if (data.financialProfile?.payoff) return payoffCockpit(data, baseline, token);
+  const current = baseline.current;
+  const traces = traceViews(data.asOf);
+  const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });
+  const best = alternatives.find(({ result }) => result.status === 'Costed' && result.alternative.durable != null && baseline.durable != null && result.alternative.durable < baseline.durable);
+  const timing = best ? Object.fromEntries(types)[best.type] : '';
+  const coverageText = current ? `<p class="coverage-lead"><b>${e(money(current.sustainable))}</b> <span class="muted">of</span> <b>${e(money(current.normalizedSpending))}</b> <span class="muted">covered each month</span> ${chip('forecast')}</p>`
+    : '<p class="coverage-lead"><b>Recorded household budget</b></p><p class="muted">Investment coverage needs verified rental cash flow and investment income.</p>';
+  const position = current ? summary([
+    ['Rentals (distributable)', figure('Rental cash flow', current.rentalCash, 'Rent less expenses, escrow, debt service, reserves, capital expenditures, and income taxes.')],
+    ['Other investments', figure('Investment distributions', current.investmentCash, 'After-tax distributable income across investment accounts.')],
+    ['Monthly gap remaining', figure('Monthly gap', current.gap, 'Household spending less sustainable investment cash flow, floored at zero.')],
+    ['Annual gap', figure('Annual gap', current.annualGap, 'Monthly gap times 12.')],
+    ['Free cash above reserve floor', figure('Available cash', current.availableCash, 'Unrestricted cash after earmarking the unfunded portion of household reserve targets.')]
+  ], true) + `<details class="coverage-detail"><summary>Cash, reserves and reinvestment</summary>${summary([
+    ['Available to reinvest', figure('Reinvestment capital', current.reinvestment, 'Cash flow left after spending and commitments.')],
+    ['Required reserves', figure('Required reserves', current.totalReserveTarget, 'Household and occupied property reserve targets.')],
+    ['Unrestricted cash', traces.control('Unrestricted cash', money(current.opening.cash), { basis: data.basis?.cash, href: '/inputs#cash' })]
+  ], true)}</details>` : recordedBudget(baseline.position);
+  const dateCopy = baseline.durable != null ? 'Passes the durability test through ' + date(data.asOf, data.horizon - 1) + '.'
+    : baseline.confidence.status === 'Ready' ? 'Binding constraint · ' + (baseline.constraint ?? 'None identified.')
+      : statusText[baseline.confidence.status];
+  return layout('Cockpit', `${changeBanner(change)}${confidenceLink(baseline, data)}
+  <div class="cockpit-hero">${heroBackdrop}<div class="hero-in">
+    <section class="hero-section" id="coverage" aria-label="Current financial position">${question(1, 'Where am I now?')}
+      ${Number.isFinite(current?.coverage) ? `<div class="coverage">${ring(current.coverage)}<div>${coverageText}${position}</div></div>` : `<div>${coverageText}${position}</div>`}
+      <div class="actions">${button('See Money Flow →', '/money-flow')}${button('Review the inputs →', '/inputs', 'ghost')}</div>
+    </section>
+    <section class="hero-section" id="durable-date">${question(2, 'When can investments durably support my family?')}
+      <div id="baseline-timeline">
+        <p class="date-context">Durable independence · forecast · Conservative scenario</p>
+        <p class="headline">${e(dateHeadline(baseline, data.asOf))}</p>
+        ${baseline.durable == null ? '' : dateTimeline(baseline, data.asOf, data.horizon)}
+        <p class="date-note">${baseline.durable == null ? '' : chip('forecast') + ' '} ${e(dateCopy)}</p>
+        ${milestone(baseline, data.asOf, baseline.confidence.status === 'Ready')}
+      </div>
+      ${best ? `<div id="alternative-timeline" hidden>
+        <p class="date-context">Durable independence date · ${e(timing)} preview</p>
+        <p class="headline">${e(date(data.asOf, best.result.alternative.durable))}</p>
+        ${dateTimeline(best.result.alternative, data.asOf, data.horizon, true)}
+        <p class="date-note">${chip('forecast')} ${e(comparisonState(baseline, best.result))} in the conservative scenario</p>
+        ${milestone(best.result.alternative, data.asOf, true)}
+      </div>` : ''}
+      <div class="actions">${button('Open Forecast →', '/forecast')}<button type="button" class="quiet" data-dialog="durability-note">How the durability test works</button></div>
+    </section>
+    <section class="hero-section" id="decision-lever">${question(3, 'Which decision would move the date?')}
+      ${best ? `<button type="button" class="lever" data-alternative-toggle aria-pressed="false" aria-controls="baseline-timeline alternative-timeline">
+          <span class="lever-heading"><strong>${e(timing)}</strong><span class="rank-badge">Best costed · ${e(comparisonState(baseline, best.result))}</span></span>
+          <span class="lever-sub"><b>${e(date(data.asOf, baseline.durable))} → ${e(date(data.asOf, best.result.alternative.durable))}</b> · Preview on the timeline</span>
+        </button>
+        ${summary([
+          ['Capital · Funding', e(money(best.result.capital) + ' · ' + fundingName(best.result.funding))],
+          ['Annual distributable cash-flow change', `<strong${best.result.annualDelta > 0 ? ' class="accent"' : ''}>${best.result.annualDelta > 0 ? '+' : ''}${e(money(best.result.annualDelta))}</strong>`],
+          ['Household reserve floor', e(money(best.result.reserveFloor))]
+        ], true)}`
+        : baseline.confidence.status === 'Ready'
+          ? '<h3>No costed decision moves the date sooner.</h3><p class="muted">Cost the incomplete decisions or adjust an alternative to compare again.</p>'
+          : `<h3>Decision timing needs a verified baseline.</h3>${data.mortgageSavings ? '<p class="muted">Your mortgage savings progress is available below.</p>' : ''}`}
+      <div class="actions">${button('Compare decisions →', '/decisions', 'primary')}</div>
+    </section>
+  </div></div>
+  <dialog class="trace-sheet" id="durability-note" aria-labelledby="durability-note-title"><div class="sheet-top"><h2 id="durability-note-title">How the durability test works</h2><form method="dialog"><button class="quiet">Close</button></form></div>${help}</dialog>
+  <div class="dashboard-detail">
+    ${plannedSavings(data)}
+    ${ownerFinancialProfile(data)}
+    ${baseline.forecasts.base ? `<section class="panel"><h2>Coverage over time</h2>${coverageChart(baseline.forecasts.base, baseline.scenarioDates.base)}
+      ${button('View scenarios', '/forecast')}</section>` : durabilityHelp()}
+    ${baseline.confidence.issues.length ? `<section class="panel attention"><h2>Needs attention</h2><ul>${baseline.confidence.issues.map(x => `<li><a href="${e(x.href)}">${e(x.label)}</a><small>${e(x.reason)}</small></li>`).join('')}</ul></section>`
+      : `<section class="panel"><h2>Money Flow</h2><p class="muted">Trace investment cash flow through to household spending.</p>${button('Open Money Flow', '/money-flow')}</section>`}
+  </div>${traces.sheets()}${guideLauncher(data.environment !== 'live')}`, token, '/', '', data.environment !== 'live');
+}
+
+function coverageChart(rows, dates) {
+  const min = Math.min(0, ...rows.map(row => row.coverage ?? 0));
+  const max = Math.max(1.25, ...rows.map(row => row.coverage ?? 0));
+  const x = month => 32 + 528 * month / Math.max(1, rows.length - 1);
+  const y = coverage => 168 - 144 * (coverage - min) / (max - min);
+  let connected = false;
+  const path = rows.map(row => {
+    if (row.coverage == null) { connected = false; return ''; }
+    const point = (connected ? 'L' : 'M') + x(row.month).toFixed(2) + ' ' + y(row.coverage).toFixed(2);
+    connected = true;
+    return point;
+  }).join(' ');
+  const mark = (month, cls, label) => month == null || rows[month]?.coverage == null ? ''
+    : `<circle class="${cls}" cx="${x(month)}" cy="${y(rows[month].coverage)}" r="5"><title>${label}</title></circle>`;
+  return `<svg class="coverage-chart" viewBox="0 0 588 195" role="img" aria-label="Investment coverage over time with a 100 percent reference line">
+    <path class="axis" d="M32 24V168H560"/><line class="threshold" x1="32" x2="560" y1="${y(1)}" y2="${y(1)}"/><text class="chart-label" x="38" y="${y(1)-5}">100%</text>
+    <path class="progress" d="${path}" fill="none"/>${mark(dates?.first, 'cross-dot', 'First crossing')}${mark(dates?.durable, 'durable-dot', 'Durable independence')}${dates?.durable == null ? mark(dates?.constraintMonth, 'constraint-dot', 'Binding constraint') : ''}
+  </svg>`;
+}
+
+export function forecast({ data, baseline, scenario = 'base', change }, token) {
+  const rows = baseline.forecasts[scenario];
+  const budget = !rows && recordedBudget(baseline.position);
+  const savings = !rows && plannedSavings(data);
+  const state = { ...baseline.scenarioDates?.[scenario], confidence: baseline.confidence };
+  const traces = traceViews(data.asOf);
+  const traceMonth = (name, month) => month == null || !rows?.[month] ? '' : `<div class="month-detail"><span>${e(name)}</span>${traces.control(name, date(data.asOf, month), {
+    basis: forecastBasis, formula: `${pct(rows[month].coverage)} coverage · ${money(rows[month].sustainable)} sustainable cash flow · ${money(rows[month].reserveFloor)} household reserve floor · ${money(rows[month].obligations)} obligations`, href: '/money-flow'
+  })}</div>`;
+  const selected = scenarios.map(name => `<a href="/forecast?scenario=${name}"${name === scenario ? ' aria-current="page"' : ''}>${words(name)}</a>`).join('');
+  const cards = `<section class="panel"><h2>Assumptions</h2>${summary(assumptions.map(k => [assumptionLabel(k), traces.control(assumptionLabel(k), pct(data.assumptions?.[scenario]?.[k]), {
+    basis: { kind: 'assumption', source: 'Saved scenario inputs', asOf: data.asOf }, href: '/inputs#assumptions'
+  })]), true)}${button('Edit assumptions', '/inputs#assumptions')}</section>`;
+  const datesCard = `<div class="forecast-dates">
+    <div class="forecast-date">
+      <p class="date-context">Durable independence date ${state.durable != null ? chip('forecast') : ''}</p>
+      <p class="headline">${e(dateHeadline(state, data.asOf))}</p>
+    </div>
+    <div class="forecast-date forecast-crossing">
+      <p class="date-context">First crossing · Milestone only</p>
+      <p class="headline">${state.first != null ? e(date(data.asOf, state.first)) : rows ? 'Not reached' : 'Pending inputs'}</p>
+    </div>
+  </div>`;
+  return layout('Forecast', `${changeBanner(change)}${confidenceLink(baseline, data)}
+    <section class="panel forecast-panel" id="coverage-chart">
+      <nav class="segments" aria-label="Forecast scenario">${selected}</nav>
+      ${datesCard}
+      ${baseline.confidence.status === 'Needs verification' ? '<p class="callout">Confirm inputs to verify the forecast.</p>' : ''}
+      ${state.durable == null && state.constraint && baseline.confidence.status === 'Ready' ? `<p class="callout">Binding constraint · ${e(state.constraint)}</p>` : ''}
+      ${rows ? `${coverageChart(rows, state)}<p class="legend"><span class="gold">◆ First 100% crossing</span><span class="accent">● Durable independence date</span></p>
+        ${traceMonth('First 100% crossing', state.first)}${traceMonth('Durable independence', state.durable)}
+        ${traceMonth('Binding constraint month', state.durable == null && baseline.confidence.status === 'Ready' ? state.constraintMonth : null)}
+        <details><summary>View as table</summary><div class="table" tabindex="0"><table><thead><tr><th scope="col">Month</th><th scope="col">Coverage</th><th scope="col">Reserve floor</th></tr></thead>
+        <tbody>${rows.map(row => `<tr><th scope="row">${e(date(data.asOf, row.month))}</th><td>${pct(row.coverage)}</td><td>${e(money(row.reserveFloor))}</td></tr>`).join('')}</tbody></table></div></details>`
+        : `<p class="muted">Investment coverage needs verified rental cash flow and investment income.</p>${button('Review data confidence', '/confidence')}`}
+      <div class="actions">${button('See Money Flow', '/money-flow', 'ghost')}</div>
+    </section>
+    ${budget || savings ? `<div class="dashboard-detail">${budget ? section('Recorded monthly budget', budget + button('Review income and expenses', '/inputs#income')) : ''}${savings || ''}</div>` : ''}
+    <div class="forecast-grid">${cards}${durabilityHelp()}</div>${traces.sheets()}`, token, '/forecast',
+      'Compare coverage and financial independence under three sets of assumptions.', data.environment !== 'live');
+}
+
+const assumptionLabel = k => ({ rentGrowth: 'Rental growth', expenseGrowth: 'Expense inflation', returnChange: 'Investment return', incomeGrowth: 'Income growth', spendingGrowth: 'Spending growth' })[k];
+
+export function confidenceScreen({ data, baseline }, token) {
+  const groups = [
+    ['Employment income', ['w2'], /employment income/i, '/inputs#income'],
+    ['Forecast assumptions', [], /forecast start|horizon|verification age|conservative|^base |optimistic|rental and expense growth/i, '/inputs#assumptions'],
+    ['Rental snapshot', [], /dealstack rental snapshot/i, '/inputs#dealstack'],
+    ['Household spending', ['spending', 'irregular'], /spending|irregular/i, '/inputs#spending'],
+    ['Tax treatment', [], /tax/i, '/inputs#tax'],
+    ['Mortgage balances, rates and payoffs', ['homeDebt'], /mortgage/i, '/inputs#mortgage'],
+    ['Reserve levels and balances', ['reserves'], /reserve/i, '/inputs#reserves'],
+    ['Cash and liquidity', ['cash'], /cash|liquidity/i, '/inputs#cash'],
+    ['Investments and contributions', [], /distribution|draw|investment account|monthly contribution|expected return| balance$/i, '/inputs#investments'],
+    ['Upcoming expenses and changes', [], /known events|scheduled|acquisition month/i, '/inputs#events'],
+    ['Other inputs to review', [], /.*/, '/inputs']
+  ];
+  const remaining = new Set(baseline.confidence.issues);
+  return layout('Data confidence', `${confidenceLink(baseline, data)}<p class="confidence-summary">${e(statusText[baseline.confidence.status])}</p>
+    <div class="review-grid">${groups.map(([label, keys, match, href]) => {
+      const issues = [...remaining].filter(item => match.test(item.label));
+      for (const issue of issues) remaining.delete(issue);
+      const evidence = [...keys.map(key => data.basis?.[key]),
+        ...(label === 'Tax treatment' ? (data.properties ?? []).map(p => p.basis?.tax) : []),
+        ...(label === 'Investments and contributions' ? (data.accounts ?? []).map(a => data.basis?.['accounts.' + a.id + '.distribution']) : [])].filter(Boolean);
+      if (!issues.length && !evidence.length) return '';
+      return `<section class="panel"><h2>${e(label)}</h2>
+        ${issues.length ? `<ul class="review-list">${issues.map(item => `<li><b>${item.missing ? 'Missing' : /stale/i.test(item.reason) ? 'Stale' : 'Needs verification'}</b><p>${e(item.label)} · ${e(item.reason)}</p>${button(item.href.startsWith('https://') ? 'Open in DealStack' : 'Review in Inputs', item.href === '/inputs' ? href : item.href)}</li>`).join('')}</ul>`
+        : `<p>${e(basisLabels[evidence[0].kind] || 'Source recorded')}</p>${button('Review in Inputs', href)}`}
+        ${evidence.length ? `<ul class="evidence">${evidence.map(r => `<li>${chip(r.kind)} ${e(r.source || 'No source recorded')} · ${e(r.asOf || 'No date recorded')}</li>`).join('')}</ul>` : ''}
+      </section>`;
+    }).join('')}</div><p class="muted footer-note">A figure counts as verified only when you confirm it against a source, or it arrives from DealStack as an actual.</p>`, token, '/confidence', '', data.environment !== 'live');
+}
+
+export function moneyFlow({ data, baseline, property }, token) {
+  const row = baseline.current;
+  const budget = !row && recordedBudget(baseline.position);
+  const traces = traceViews(data.asOf);
+  const ownerRentals = data.financialProfile?.rentals;
+  const grossRent = ownerRentals?.reduce((sum, item) => sum + item.monthlyRent, 0);
+  const margins = (ownerRentals ?? []).filter(item => !item.sharedWithHousehold).flatMap(item => {
+    const plan = data.propertyCashPlans?.find(plan => plan.name === item.checkingPlan);
+    return Number.isFinite(plan?.monthlyExpenses) ? [[item.name, cashAmount(item.monthlyRent - plan.monthlyExpenses) + ' / mo']] : [];
+  });
+  const expectedRent = ownerRentals?.length ? section('Current gross rent · owner-reported', summary([
+    ...ownerRentals.map(item => [item.name, cashAmount(item.monthlyRent) + ' / mo']),
+    ['Total recurring gross rent', cashAmount(grossRent) + ' / mo'],
+    ['Annual recurring gross rent', cashAmount(grossRent * 12)],
+    ...ownerRentals.filter(item => item.temporaryFee).map(item => [
+      item.name + ' temporary pet fee', cashAmount(item.temporaryFee.monthlyAmount) + ' / mo through ' + item.temporaryFee.through
+    ])
+  ]) + (margins.length ? '<h3>Rent less recorded property costs</h3>' + summary(margins) +
+    '<p class="muted">Uses current reported rent and historical expenses. Vacancy, reserve contributions, and rental income taxes still need to be verified.</p>' : '') +
+    (ownerRentals.some(item => item.sharedWithHousehold)
+      ? '<p class="muted">Reconcile shared household mortgage and expenses before calculating rental profit.</p>' : '')) : '';
+  const history = data.rentalHistory?.properties?.length ? section('Rental activity in Rocket Money', `
+    <p class="muted">${e(data.rentalHistory.period)}. These are historical entries. Current rent and property distributions need a verified DealStack snapshot.</p>
+    <div class="dashboard-detail">${data.rentalHistory.properties.map(item => `<div>
+      <h3>${e(item.name)}</h3>${summary([
+        ['Recorded deposits labeled rent', item.rentCredits ? cashAmount(item.rentCredits) : 'No deposits explicitly labeled rent'],
+        ['Recorded mortgage and operating expenses', cashAmount(item.expenses)]
+      ])}${item.review ? `<p class="muted">${e(item.review)}</p>` : ''}
+    </div>`).join('')}</div>`) : '';
+  if (!row) return layout('Money Flow', `${confidenceLink(baseline, data)}
+    <div class="stack">
+      ${expectedRent || section('Investment cash-flow verification pending',
+        '<p>Net rental and investment income appears after verification.</p>' + button('Review missing inputs', '/confidence'))}
+      ${budget ? section('Recorded monthly budget', budget) : ''}
+      ${history}
+      ${plannedSavings(data)}
+    </div>`, token, '/money-flow', '', data.environment !== 'live');
+  const rentals = property ? row.rentals.filter(item => item.id === property) : row.rentals;
+  const record = property ? data.properties.find(item => item.id === property) : null;
+  const rentalTotal = key => rentals.reduce((total, item) => total + item[key], 0);
+  const sum = (name, value, detail, inputName) => [name, value, { basis: record?.basis?.[inputName] ?? forecastBasis,
+    formula: detail, href: record?.href, linkLabel: 'Open in DealStack', stale: data.rentalStatus === 'stale' }];
+  const flow = [
+    sum('Gross rental revenue', rentalTotal('rent'), 'Rent for the selected properties.', 'rent'),
+    sum('Operating expenses', -rentalTotal('expenses'), 'Operating expenses, excluding escrowed taxes and insurance.', 'expenses'),
+    sum('Escrowed taxes and insurance', -rentalTotal('escrow'), 'Included once in the rental waterfall.', 'escrow'),
+    sum('Net operating income', rentalTotal('noi'), 'Rent less operating expenses and escrow.'),
+    sum('Debt service (principal & interest)', -rentalTotal('principal') - rentalTotal('interest'), 'Scheduled principal and interest, excluding escrow.', 'mortgage'),
+    sum('Capital expenditures & required reserves', -rentalTotal('capex') - rentalTotal('reserve'), 'Capital costs and required reserve contributions.'),
+    sum('Income taxes', -rentalTotal('tax'), 'Applicable rental income taxes.', 'tax'),
+    sum('Distributable rental cash flow', rentalTotal('cash'), 'Net operating income less debt service, capital expenses, reserves, and taxes.')
+  ];
+  if (!property) flow.push(
+    ['Investment distributions', row.investmentCash, { basis: forecastBasis, formula: 'After-tax distributable income from brokerage accounts.', href: '/inputs#investments' }],
+    ['Sustainable investment cash flow', row.sustainable, { basis: forecastBasis, formula: 'Distributable rental cash flow plus investment distributions.' }],
+    ['Household spending', -row.normalizedSpending, { basis: data.basis?.spending ?? forecastBasis, formula: 'Spending categories plus the monthly irregular allowance and primary mortgage principal and interest.', href: '/inputs#spending' }],
+    ['Monthly gap', row.gap, { basis: forecastBasis, formula: 'Household spending less sustainable investment cash flow, floored at zero.' }]
+  );
+  const selectProperty = row.rentals.length > 1 ? `<nav class="segments" aria-label="Rental property">
+    <a href="/money-flow"${!property ? ' aria-current="page"' : ''}>All properties</a>${row.rentals.map(x => `<a href="/money-flow?property=${encodeURIComponent(x.id)}"${x.id === property ? ' aria-current="page"' : ''}>${e(x.name)}</a>`).join('')}</nav>` : '';
+  const max = Math.max(1, ...flow.map(([, value]) => Math.abs(value)));
+  return layout('Money Flow', `${confidenceLink(baseline, data)}${selectProperty}<div class="forecast-grid"><section class="panel waterfall"><h2>${record ? e(record.name) : 'Monthly waterfall · forecast'}</h2>
+    ${flow.map(([name, value, source]) => `<div class="waterfall-row"><div><span>${e(name)}</span><meter min="0" max="${max}" value="${Math.abs(value)}" aria-hidden="true"></meter></div>${traces.control(name, money(value), source)}</div>`).join('')}
+    <p class="muted">Escrowed taxes and insurance are counted once.</p></section>
+    <section class="panel"><h2>Forecast summary</h2>${summary([
+      ['Current FI coverage', pct(row.coverage)], ...dates(baseline, data.asOf)
+    ])}
+    ${data.properties?.map(p => `<div class="property-link"><b>${e(p.name)}</b>${p.href ? button('Open in DealStack', p.href) : ''}${p.decisionHref ? button('Open decision memo', p.decisionHref) : ''}</div>`).join('') ?? ''}
+    ${button('Back to Cockpit', '/')}</section></div>${traces.sheets()}`, token, '/money-flow', 'How investment cash flow covers living expenses.', data.environment !== 'live');
+}
+const kinds = [['actual', 'Verified actual'], ['estimate', 'Estimate'], ['assumption', 'Assumption']];
+const evidence = (path, data = {}, label = 'Input basis') => `<fieldset class="evidence"><legend>${e(label)}</legend>${grid(select(path + '.kind', 'Basis', data.kind, kinds) + field(path + '.source', 'Source or estimate method', data.source, 'text') + field(path + '.asOf', 'Source date', data.asOf, 'date'))}<label class="confirmation"><input type="checkbox" name="${e(path)}.reconfirm" value="yes">${data.reviewRequired ? 'I reviewed the imported categories and confirm this estimate' : 'Confirm source for changed values'}</label>
+${data.reviewRequired ? '<p>Imported estimate pending review.</p>' : ''}</fieldset>`;
+const debtControls = (prefix, debt) => grid([
+  field(prefix + '.balance', 'Outstanding principal', debt?.balance),
+  field(prefix + '.annualRate', 'Annual interest rate (decimal)', debt?.annualRate),
+  field(prefix + '.payment', 'Monthly principal and interest', debt?.payment),
+  field(prefix + '.payoffMonth', 'Scheduled payoff month (0 = forecast start)', debt?.payoffMonth)
+].join(''));
+function list(key, rows, row) {
+  return `<div class="collection" data-collection="${key}"><div class="rows">${rows.map((value, index) => row(key + '.' + index, value)).join('')}</div>
+  <template>${row(key + '.__index__', {})}</template><button type="button" class="quiet" data-add>Add row</button></div>`;
+}
+const editable = (body) => `<div class="entry">${body}<button type="button" class="quiet" data-remove>Remove row</button></div>`;
+const values = accounts => (accounts ?? []).map(a => [a.id, a.name]);
+const debtState = debt => debt === null ? 'none' : debt ? 'active' : '';
+const mortgageOptions = [['none', 'Confirmed no mortgage'], ['active', 'Mortgage recorded']];
+const eventTypes = [['obligation', 'One-time committed obligation'], ['spending', 'Household spending step'], ['rent', 'Property rent step'], ['expense', 'Property expense step'], ['tax', 'Property tax step'], ['capex', 'One-time property capital expenditure']];
+function inputSection(id, title, content) {
+  return `<section class="panel" id="${id}"><h2>${e(title)}</h2>${content}</section>`;
+}
+function spendingRow(prefix, row) {
+  const source = row.evidence || {};
+  const isMortgage = /mortgage/i.test(row.name ?? '');
+  const isMisc = /^(misc|miscellaneous)$/i.test(row.name ?? '');
+  return `<details class="entry spending-row"${row.name ? '' : ' open'}><summary>
+    <span><strong>${e(row.name || 'New category')}</strong><small>${e(source.source || 'Source not recorded')}${source.asOf ? ' · ' + e(source.asOf) : ''}</small></span>
+    <span><strong>${e(money(row.amount))}</strong> ${chip(source.kind)}</span></summary>
+    <div class="entry-body">
+      ${grid(field(prefix + '.name', 'Category', row.name, 'text') + field(prefix + '.amount', 'Monthly amount', row.amount) +
+        select(prefix + '.review', 'Treatment', row.review, [['included', 'Include in spending'], ['pending', 'Needs review'], ['excluded', 'Exclude from spending'], ['keep', 'Keep both with a note']]) +
+        select(prefix + '.classification', 'Type of entry', row.classification, [['category', 'Household expense'], ['card-payment', 'Credit card payment'], ['escrow-duplicate', 'Possible duplicate escrow']]) +
+        field(prefix + '.note', 'Review note', row.note, 'text'))}
+      ${row.classification === 'card-payment' ? '<p>Cards are payment methods. Purchases are counted once.</p>' : ''}
+      ${row.classification === 'escrow-duplicate' ? '<p class="callout">Possible duplicate escrow. Remove it, or document why these are separate amounts.</p><button type="button" class="btn quiet" data-review="excluded">Remove duplicate</button>' : ''}
+      ${isMortgage ? `<div class="callout"><p>Escrowed taxes and insurance are included once, in Mortgage.</p>${field(prefix + '.escrow', 'Monthly escrow included in Mortgage', row.escrow)}
+        <label class="confirmation"><input type="checkbox" name="${e(prefix)}.includesPrimaryMortgage" value="yes"${row.includesPrimaryMortgage ? ' checked' : ''}>Includes primary mortgage principal and interest</label></div>`
+        : `<input type="hidden" name="${e(prefix)}.includesPrimaryMortgage" value="${row.includesPrimaryMortgage ? 'yes' : ''}">`}
+      ${isMisc ? '<p class="muted">Review the largest items against your source. Edit the category to assign an amount elsewhere.</p>' : ''}
+      ${evidence(prefix + '.evidence', source, 'Verified actual requires a source.')}
+      <div class="actions"><button type="button" class="btn" data-review="confirm">Confirm against source</button>
+      <button type="button" class="btn quiet" data-review="estimate">${isMisc ? 'Keep in Misc as estimate' : 'Keep as estimate'}</button>
+      <button type="button" class="quiet" data-remove>Remove row</button></div>
+      <p class="muted" data-review-status role="status"></p>
+    </div></details>`;
+}
+
+export function inputs(data, token, notice = '', change = null, baseline = null) {
+  const basis = data.basis ?? {};
+  const rows = data.spending ?? [];
+  const pending = row => row.review === 'pending';
+  const included = new Set(countedSpending(rows));
+  const groups = {
+    pending: rows.filter(pending),
+    included: rows.filter(row => included.has(row)).sort((a, b) =>
+      Number(/mortgage/i.test(b.name)) - Number(/mortgage/i.test(a.name)) || Number(/^misc/i.test(a.name)) - Number(/^misc/i.test(b.name))),
+    excluded: rows.filter(row => !pending(row) && !included.has(row))
+  };
+  const total = baseline?.position?.recordedSpending ?? null;
+  const status = [groups.included.filter(r => r.evidence?.kind === 'actual').length, groups.included.filter(r => r.evidence?.kind === 'estimate').length];
+  const misc = groups.included.find(row => /^misc/i.test(row.name));
+  let index = 0;
+  const group = (title, list) => list.length
+    ? `<h3>${e(title)}</h3>${list.map(row => spendingRow('spending.' + index++, row)).join('')}` : '';
+  const accounts = list('accounts', data.accounts ?? [], (p, r) => editable(`<input type="hidden" name="${p}.id" value="${e(r.id)}">` + grid(
+      field(p + '.name', 'Account name', r.name, 'text') + field(p + '.balance', 'Balance', r.balance) +
+      select(p + '.mode', 'Cash-flow model', r.mode, [['distribution', 'Distributable income'], ['draw', 'Total-return draw']]) +
+      field(p + '.distribution', 'Monthly gross distribution', r.distribution) + field(p + '.drawRate', 'Annual draw rate (decimal)', r.drawRate) +
+      field(p + '.annualReturn', 'Annual return (decimal)', r.annualReturn) + field(p + '.taxRate', 'Effective tax rate (decimal)', r.taxRate)) +
+      ['balance', 'distribution', 'drawRate', 'annualReturn', 'taxRate'].map(k =>
+        evidence(p + '.evidence.' + k, basis['accounts.' + r.id + '.' + k], words(k) + ' basis')).join('')));
+  const mortgageSavings = data.mortgageSavings ?? {};
+  const payoffProgress = mortgageSavingsProgress(mortgageSavings);
+  const householdEmergencyTarget = baseline?.current?.emergencyTarget ?? baseline?.position?.householdEmergencyTarget;
+  const cashPlanFields = (prefix, plan) => {
+    const position = propertyCashAvailability(plan);
+    return editable(grid(
+      field(prefix + '.name', 'Property', plan.name, 'text') +
+      field(prefix + '.balance', 'Checking balance', plan.balance) +
+      field(prefix + '.monthlyExpenses', 'Typical monthly property expenses', plan.monthlyExpenses) +
+      field(prefix + '.reserveMonths', 'Months of expenses to keep', plan.reserveMonths) +
+      field(prefix + '.transfer', 'Planned transfer to savings', plan.transfer) +
+      field(prefix + '.expensesSource', 'Property expense source', plan.expensesSource, 'text')
+    ) + (position ? summary([
+      ['Reserve floor', cashAmount(position.floor)],
+      ['Cash above the reserve floor', cashAmount(position.available)],
+      ['Balance after planned transfer', position.afterTransfer == null ? 'No transfer entered' : cashAmount(position.afterTransfer)]
+    ]) + (position.preservesFloor === false ? '<p class="callout">This transfer would leave checking below the reserve floor.</p>' : '')
+      : '<p class="muted">Enter the checking balance, monthly expenses and reserve months to calculate available cash.</p>'));
+  };
+  const inputGroup = (id, title, content) => `<details class="panel input-disclosure" id="${id}"${id === 'spending' ? ' open' : ''}>
+    <summary>${e(title)}</summary><div class="stack">${content}</div>
+  </details>`;
+  return layout('Inputs', `${changeBanner(change)}${notice && !change ? `<p class="notice" role="status">${e(notice)}</p>` : ''}
+  <nav class="segments input-navigation" aria-label="Input shortcuts"><a href="#spending">Spending review</a><a href="#income">Income</a><a href="#cash-plans">Savings</a><a href="/master-data">Master Data</a></nav>
+  <form class="stack" data-json action="/inputs" method="post">${csrf(token)}
+  ${inputGroup('spending', 'Household spending', `<div class="section-lead"><strong>${total == null ? 'Spending total pending' : e(money(total)) + ' / mo'}</strong><span class="muted">${status[0]} verified · ${status[1]} estimates</span></div>
+    <p>Review imports before counting them. Card payments are excluded and escrow is entered once.</p>
+    ${misc && total ? `<p class="muted">Misc is ${pct(misc.amount / total)} of spending. Review the largest items.</p>` : ''}
+    ${rows.length ? '' : '<p>No spending yet. Add categories or import a summary.</p>'}
+    <div class="collection" data-collection="spending"><div class="rows">
+      ${group('Needs review', groups.pending)}${group('Included in spending', groups.included)}${group('Excluded from spending', groups.excluded)}</div>
+      <template>${spendingRow('spending.__index__', {})}</template><button type="button" class="quiet" data-add>Add category</button></div>
+    ${evidence('basis.spending', basis.spending, 'Spending total basis')}
+    ${grid(field('irregular', 'Annual irregular spending', data.irregular) + field('irregularMonth', 'Annual expense month (0 = spread across the year)', data.irregularMonth))}
+    ${evidence('basis.irregular', basis.irregular, 'Irregular spending basis')}`)}
+  ${inputGroup('income', 'Income', grid(field('w2', 'Monthly after-tax W-2 income', data.w2)) + evidence('basis.w2', basis.w2, 'Income basis'))}
+  ${inputGroup('cash', 'Cash & liquidity', grid(field('cash', 'Unrestricted cash', data.cash)) + evidence('basis.cash', basis.cash, 'Unrestricted cash basis'))}
+  ${inputGroup('mortgage', 'Primary residence mortgage', select('homeDebtState', 'Mortgage status', debtState(data.homeDebt), mortgageOptions) +
+    debtControls('homeDebt', data.homeDebt) + evidence('basis.homeDebt', basis.homeDebt, 'Mortgage basis'))}
+  ${inputGroup('investments', 'Investments', '<p>One cash-flow model per account.</p>' + accounts +
+    grid(field('contribution', 'Committed monthly investment contribution', data.contribution) +
+      select('contributionAccount', 'Contribution account', data.contributionAccount, values(data.accounts))))}
+  ${inputGroup('reserves', 'Reserves', `<p>Emergency floor · at least 6 months of household spending${householdEmergencyTarget != null ? ' · ' + e(cashAmount(householdEmergencyTarget)) : ''}.</p>
+    <p>Enter reserve balances separately from unrestricted cash. Enter property targets in DealStack.</p>
+    ${list('reserves', data.reserves ?? [], (p, r) => editable(grid(field(p + '.name', 'Reserve name', r.name, 'text') +
+      select(p + '.kind', 'Reserve type', r.kind || (/^emergency/i.test(r.name ?? '') ? 'emergency' : ''), [['emergency', 'Emergency'], ['other', 'Other required reserve']]) +
+      field(p + '.balance', 'Current balance', r.balance) + field(p + '.target', 'Required balance', r.target)) + evidence(p + '.evidence', r.evidence, 'Reserve evidence')))}
+    ${evidence('basis.reserves', basis.reserves, 'Household reserves basis')}`)}
+  ${inputGroup('cash-plans', 'Savings and property cash', `
+    <h3>Financial Freedom</h3>
+    ${grid(field('mortgageSavings.balance', 'Savings balance', mortgageSavings.balance) +
+      field('mortgageSavings.target', 'Mortgage payoff savings goal', mortgageSavings.target) +
+      field('mortgageSavings.monthlyTransfer', 'Monthly savings transfer', mortgageSavings.monthlyTransfer) +
+      field('mortgageSavings.bonusDeposit', 'Expected bonus deposit', mortgageSavings.bonusDeposit) +
+      field('mortgageSavings.taxRefundDeposit', 'Expected tax refund deposit', mortgageSavings.taxRefundDeposit))}
+    ${payoffProgress ? savingsSummary(mortgageSavings, payoffProgress) : ''}
+    <p>Enter expected deposits separately from the current balance. These figures track progress toward your savings goal.</p>
+    <h3>Property checking</h3>
+    <p>Set the reserve for each property and enter the amount you plan to move from checking to savings. Use your recorded monthly property expenses and mortgage payments, counting escrow once.</p>
+    ${list('propertyCashPlans', data.propertyCashPlans ?? [], cashPlanFields)}`)}
+  ${inputGroup('assumptions', 'Assumptions', grid(field('asOf', 'Forecast start', data.asOf, 'month') +
+    field('horizon', 'Forecast horizon (months)', data.horizon) + field('maxAgeDays', 'Maximum source age (days)', data.maxAgeDays)) +
+    (data.forecastDraftSettings ? '<p>Provisional settings are prefilled for blank fields. Enter annual rates as decimals and edit the inputs to replace the defaults.</p>'
+      : '<p>Enter annual rates as decimals. Conservative values and the horizon remain owner inputs.</p>') +
+    scenarios.map(name => `<fieldset><legend>${words(name)} ${chip('assumption')}</legend>${grid(assumptions.map(k => field('assumptions.' + name + '.' + k, assumptionLabel(k), data.assumptions?.[name]?.[k])).join(''))}</fieldset>`).join(''))}
+  ${inputGroup('tax', 'Tax treatment', '<p>Enter effective tax rates under Investments. DealStack owns rental tax inputs. Unknown tax treatment requires review.</p>' + button('Review investment tax rates', '#investments'))}
+  ${inputGroup('events', 'Scheduled events', list('events', data.events ?? [], (p, r) => editable(grid(select(p + '.type', 'Event type', r.type, eventTypes) +
+    field(p + '.month', 'Month offset', r.month) + field(p + '.amount', 'Amount or signed step', r.amount) +
+    select(p + '.propertyId', 'Property (for rental events)', r.propertyId, (data.properties ?? []).map(a => [a.id, a.name]))))))}
+  ${inputGroup('dealstack', 'DealStack', `<p>${e(data.rentalStatus === 'connected' ? 'Owner rental snapshot connected.' : data.rentalIssue || 'Owner rental snapshot unavailable.')}</p>
+    ${data.canConnectDealStack ? button(data.rentalStatus === 'connected' ? 'Reconnect DealStack' : 'Connect DealStack', '/dealstack/connect') : ''}
+    <ul>${(data.properties ?? []).map(p => `<li>${p.href ? button(p.name + ' · Open in DealStack', p.href) : e(p.name)}</li>`).join('')}</ul>`)}
+  <div class="form-actions"><button class="btn primary">Save inputs</button><p data-form-status role="status"></p></div></form>`, token, '/inputs', 'Review household inputs and the evidence behind your forecast.', data.environment !== 'live');
+}
+
+const types = [['payoff', 'Pay off a mortgage'], ['acquire', 'Acquire another rental'], ['lump', 'Invest a lump sum in brokerage'], ['contribution', 'Increase regular contributions'], ['sell', 'Sell and redeploy a property']];
+const fundingName = key => ({ cash: 'Unrestricted cash', surplus: 'Monthly surplus', sale: 'Net sale proceeds' })[key] || 'Funding not selected';
+
+export function decisionEffects(data, baseline, result) {
+  if (result?.status !== 'Costed') return `<p class="callout">Incomplete — not ranked. ${e(result?.reason || 'Enter capital, funding source, taxes, transaction costs and opportunity cost.')}</p>`;
+  return `<p><strong>${baseline.confidence.status === 'Ready' ? 'Fully costed' : 'Unverified comparison'}</strong> ${chip('forecast')}</p>${summary([
+    ...dates(baseline, data.asOf).map(([label, v]) => ['Baseline ' + label, v]),
+    ...dates(result.alternative, data.asOf).map(([label, v]) => ['Alternative ' + label, v]),
+    ['Durable date change', comparisonState(baseline, result)],
+    ['Baseline current FI coverage', pct(baseline.current?.coverage)],
+    ['Capital required at action', money(result.capital)], ['Added monthly capital', money(result.recurringCapital)],
+    ['Funding source', fundingName(result.funding)], ['Minimum funding available across scenarios', money(result.availableFunding)],
+    ['Effect of funding choice', result.fundingImpact], ['Estimated tax', money(result.tax)],
+    ['Transaction costs', money(result.cost)], ['Net sale proceeds', money(result.proceeds)],
+    ['Annual opportunity cost', money(result.opportunityCost)], ['Remaining mortgage interest saved', money(result.interestSaved)],
+    ['Annual distributable cash-flow change', money(result.annualDelta)], ['Action-month closing cash change', money(result.liquidityDelta)],
+    ['Required household reserve floor', money(result.reserveFloor)], ['Change in property reserve balances', money(result.relevantPropertyReserveChange)],
+    ['Property reserves', result.propertyReservesOK ? 'Funded' : 'Below target']
+  ])}${result.saleTaxWarning ? '<p>Depreciation recapture has not been modelled.</p>' : ''}`;
+}
+
+export function decisions({ data, baseline, decision, alternatives = [], savedDecision = {}, edit = false, change }, token, notice = '') {
+  const ranked = alternatives.filter(item => item.result.status === 'Costed' && item.result.alternative.durable != null && baseline.confidence.status === 'Ready');
+  const best = ranked.find(item => baseline.durable != null && item.result.alternative.durable < baseline.durable);
+  const d = savedDecision;
+  const resultFor = type => alternatives.find(item => item.type === type)?.result;
+  const cards = types.map(([type, name]) => {
+    const result = resultFor(type);
+    const status = comparisonState(baseline, result);
+    const rank = ranked.findIndex(item => item.type === type);
+    return `<article class="panel decision-card${best?.type === type ? ' best' : ''}${result?.status === 'Costed' ? '' : ' incomplete'}">
+      <h2>${e(name)}</h2><p class="decision-status">${e(status)}</p>${best?.type === type ? '<span class="rank-badge">Best costed decision</span>' : ''}
+      ${result?.status === 'Costed' ? `<meter class="podium" min="0" max="${ranked.length || 1}" value="${rank < 0 ? 0 : ranked.length - rank}" aria-label="Relative rank"></meter>
+        ${summary([['Annual cash-flow change', money(result.annualDelta)], ['Capital required', money(result.capital)], ['Property reserves', result.propertyReservesOK ? 'Funded' : 'Below target']])}`
+        : `<p class="muted">Incomplete — not ranked. ${e(result?.reason || 'Enter the costs to compare this decision.')}</p>`}
+      ${button('Review comparison', '/decisions?type=' + type + '&edit=1')}</article>`;
+  }).join('');
+  const table = `<div class="decision-table table" tabindex="0"><table><thead><tr><th scope="col">Alternative</th><th scope="col">Baseline</th><th scope="col">Durable date effect</th><th scope="col">Annual cash-flow change</th><th scope="col">Capital required</th><th scope="col">Reserves</th></tr></thead><tbody>${types.map(([type, name]) => {
+    const result = resultFor(type);
+    return `<tr><th scope="row"><a href="/decisions?type=${type}&amp;edit=1">${e(name)}</a>${best?.type === type ? '<span class="rank-badge">Best costed decision</span>' : ''}</th>
+      <td>${e(dateHeadline(baseline, data.asOf))}</td><td>${e(comparisonState(baseline, result))}</td><td>${Number.isFinite(result?.annualDelta) ? e(money(result.annualDelta)) : 'Cash-flow estimate needed'}</td><td>${Number.isFinite(result?.capital) ? e(money(result.capital)) : 'Cost estimate needed'}</td><td>${result?.status === 'Costed' ? result.propertyReservesOK ? 'Funded' : 'Below target' : 'Reserve check pending'}</td></tr>`;
+  }).join('')}</tbody></table></div>`;
+  const banner = changeBanner(change) || (notice ? `<p class="notice" role="status">${e(notice)}</p>` : '');
+  if (!edit) {
+    const cashFlowWhatIf = data.financialProfile ? section('Monthly cash-flow what-if', `<div data-cashflow-what-if>
+      <p class="muted">Enter changes to compare a scenario. Use after-tax amounts. Business income belongs in this comparison and stays out of the baseline.</p>
+      ${grid(field('employment', 'Change in monthly take-home pay', null) +
+        field('retirement', 'Additional monthly retirement or investment contribution', null) +
+        field('investment', 'Change in monthly cash income from securities', null) +
+        field('rental', 'Change in monthly cash from property after costs and reserves', null) +
+        field('business', 'Estimated monthly business cash after costs and taxes', null) +
+        field('expenses', 'Change in monthly household expenses', null))}
+      <p><strong>Monthly change:</strong> <output data-monthly-change>$0.00</output> · <strong>Annualized change:</strong> <output data-annual-change>$0.00</output></p>
+    </div>`) : '';
+    return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>
+      <p class="headline">${e(dateHeadline(baseline, data.asOf))}</p>${summary([
+        ['Coverage today', Number.isFinite(baseline.current?.coverage) ? pct(baseline.current.coverage) : 'Investment inputs pending'],
+        ['Household reserve floor', cashAmount(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
+      ${data.mortgageSavings ? `<div class="dashboard-detail">${plannedSavings(data)}</div>` : ''}
+      ${cashFlowWhatIf ? `<div class="stack">${cashFlowWhatIf}</div>` : ''}
+      ${!best ? baseline.confidence.status === 'Ready'
+        ? '<p class="callout">No costed decision moves the date sooner. Cost the incomplete decisions or adjust an alternative to compare again.</p>'
+        : '<p class="callout">To compare changes to your independence date, complete the baseline inputs in Data confidence.</p>' : ''}
+      <div class="actions">${button('Add rental manually', '/decisions?type=acquire&edit=1', 'primary')}
+        ${button('Start from DealStack underwriting', 'https://divergentcapitalllc.com/dealstack/underwrite')}`
+        + '</div><p class="muted">Underwriting stays in DealStack. Live prefill requires the owner connection.</p>'
+        + `<div class="decision-grid" id="comparisons">${cards}</div><details class="panel comparison-details"><summary>View comparison table</summary>${table}</details>`, token, '/decisions', 'Baseline vs. alternatives. Only fully costed decisions are ranked.', data.environment !== 'live');
+  }
+  const type = d.type || 'acquire';
+  const typeName = Object.fromEntries(types)[type];
+  return layout('Decision Lab', `${banner}<div class="actions">${button('Back to comparisons', '/decisions')}</div>
+  <div class="editor-grid"><form class="stack" data-json data-preview="/decisions/preview" action="/decisions" method="post">${csrf(token)}
+  ${inputSection('capital', 'Capital required', grid(select('type', 'Alternative', type, types) + field('month', 'Action month (0 = forecast start)', d.month) +
+    field('amount', 'Capital, contribution increase or gross sale price', d.amount) +
+    select('propertyId', 'Existing property', d.propertyId, (data.properties ?? []).map(p => [p.id, p.name])) +
+    select('loanId', 'Mortgage (if property has multiple loans)', d.loanId, (data.properties ?? []).flatMap(p => loans(p).map(l => [l.id, p.name + ' · ' + (l.name ?? l.id)]))) +
+    select('accountId', 'Destination investment account', d.accountId, values(data.accounts))))}
+  <section class="panel" data-decision-acquisition><h2>Acquisition assumptions ${chip('assumption')}</h2>
+    ${grid(field('property.name', 'Property name', d.property?.name, 'text') +
+      field('property.purchasePrice', 'Purchase price', d.property?.purchasePrice) + field('property.downPayment', 'Down payment', d.property?.downPayment) +
+      rentalFields.map(k => field('property.' + k, words(k) + (k.endsWith('Growth') ? ' (annual decimal)' : ' (monthly)'), d.property?.[k])).join('') +
+      field('property.reserveBalance', 'Opening funded reserve', d.property?.reserveBalance) + field('property.reserveTarget', 'Required reserve', d.property?.reserveTarget) +
+      select('mortgageState', 'Acquisition financing', debtState(d.property?.mortgage), mortgageOptions))}
+    ${debtControls('property.mortgage', d.property?.mortgage)}</section>
+  ${inputSection('funding', 'Funding source', grid(select('funding', 'Funding source', d.funding, [['cash', 'Unrestricted cash'], ['surplus', 'Monthly surplus'], ['sale', 'Net sale proceeds']])) +
+    '<p class="muted">Free cash after reserve floor · ' + e(money(baseline.current?.availableCash)) + '</p>')}
+  ${inputSection('decision-taxes', 'Taxes', grid(field('tax', 'Estimated incremental tax', d.tax) +
+    select('recapture', 'Sale tax includes estimated depreciation recapture', d.recapture, [['yes', 'Yes'], ['no', 'No']])))}
+  ${inputSection('costs', 'Transaction costs', grid(field('cost', 'Estimated transaction costs', d.cost)))}
+  ${inputSection('opportunity', 'Opportunity cost', grid(field('forgoneReturn', 'Annual return given up (decimal)', d.forgoneReturn)))}
+  ${type === 'payoff' ? '<p>The benefit starts at payoff. The original scheduled payoff is replaced.</p>' : ''}
+  ${type === 'sell' ? '<p>On sale, cash flow, debt service, reserves, and the scheduled payoff end. Only net proceeds can be redeployed.</p>' : ''}
+  <div class="actions"><button class="btn primary">Save comparison</button>${button('Discard', '/decisions', 'ghost')}</div><p data-form-status role="status"></p>
+  </form><aside class="panel" id="decision-effects" aria-live="polite"><h2>Effects</h2><div data-decision-preview>${decisionEffects(data, baseline, decision)}</div></aside></div>`, token, '/decisions', typeName, data.environment !== 'live');
+}
+
+function guideLauncher(preview) {
+  return '<div class="guide-links"><a href="/?guide=1" data-guide-start>Start guided walkthrough</a>' +
+    (preview ? ' <a href="/owner-directory">Owner directory preview</a> <a href="/review-states">Review UAT states</a>' : '') + '</div>';
+}
+
+export function ownerDirectory(publicView = false) {
+  return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Alfred · Directory preview</title><link rel="stylesheet" href="/assets/app.css"></head><body><main>
+    <header class="screen-head"><h1>Alfred</h1><span class="preview-label">UAT directory preview</span></header>
+    <section class="panel"><h2>${publicView ? 'Public applications' : 'Owner directory'}</h2>
+    ${button('Real Estate Portfolio', 'https://divergentcapitalllc.com/dealstack/')}
+    ${publicView ? '' : `<div class="property-link">${button('Personal CFO', '/', 'primary')}<span class="muted">Private · Owner only</span></div>`}
+    </section>${button(publicView ? 'Preview owner directory' : 'Preview signed-out directory', '/owner-directory' + (publicView ? '' : '?view=public'))}
+    </main></body></html>`;
+}
+
+export function reviewStates(token) {
+  return layout('Review UAT states', `<section class="panel"><h2>Preview with fictional inputs</h2>
+  <div class="actions">${['ready','verification','missing','disconnected','no-date'].map(key => button(words(key.replace('-', ' ')), '/?review=' + key)).join('')}</div>
+  <p class="muted">These review routes never write to your saved inputs.</p></section>`, token);
+}

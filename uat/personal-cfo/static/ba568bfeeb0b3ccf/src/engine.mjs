@@ -1,0 +1,476 @@
+export const scenarios = ['conservative', 'base', 'optimistic'];
+export const assumptions = ['rentGrowth', 'expenseGrowth', 'returnChange', 'incomeGrowth', 'spendingGrowth'];
+export const rentalFields = ['rent', 'expenses', 'escrow', 'capex', 'reserve', 'tax', 'rentGrowth', 'expenseGrowth'];
+const finite = Number.isFinite;
+const amount = v => finite(v) && v >= 0 && v <= Number.MAX_SAFE_INTEGER;
+const rate = v => finite(v) && v > -1 && v <= 10;
+const monthIndex = v => Number.isInteger(v) && v >= 0;
+const monthFactor = annual => (1 + annual) ** (1 / 12);
+export const money = v => v == null ? '—' : new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 }).format(v);
+
+export function mortgageSavingsProgress(plan = {}) {
+  if (!amount(plan.balance) || !amount(plan.target) || !plan.target) return null;
+  const remaining = Math.max(0, Math.round((plan.target - plan.balance) * 100) / 100);
+  const expectedDeposits = (plan.bonusDeposit ?? 0) + (plan.taxRefundDeposit ?? 0);
+  const transferCount = extra => {
+    const gapCents = Math.max(0, Math.round((remaining - extra) * 100));
+    const transferCents = Math.round((plan.monthlyTransfer ?? 0) * 100);
+    return gapCents === 0 ? 0 : transferCents > 0 ? Math.ceil(gapCents / transferCents) : null;
+  };
+  return { remaining, transfers: transferCount(0), withDeposits: expectedDeposits > 0 ? transferCount(expectedDeposits) : null };
+}
+
+export function propertyCashAvailability(plan) {
+  if (!amount(plan.balance) || !amount(plan.monthlyExpenses) || !amount(plan.reserveMonths)) return null;
+  const floor = Math.round(plan.monthlyExpenses * plan.reserveMonths * 100) / 100;
+  const available = Math.max(0, Math.round((plan.balance - floor) * 100) / 100);
+  const afterTransfer = amount(plan.transfer) ? Math.round((plan.balance - plan.transfer) * 100) / 100 : null;
+  return { floor, available, afterTransfer, preservesFloor: afterTransfer == null ? null : afterTransfer >= floor };
+}
+
+export function waterfall({ rent, expenses, escrow, principal = 0, interest = 0, capex, reserve, tax }) {
+  const noi = rent - expenses - escrow;
+  return { rent, expenses, escrow, noi, principal, interest, capex, reserve, tax,
+    cash: noi - principal - interest - capex - reserve - tax };
+}
+
+export function distribution(account, balance, change = 0) {
+  const draw = account.mode === 'draw';
+  const gross = Math.min(balance, draw ? balance * account.drawRate / 12 : account.distribution);
+  const tax = gross * account.taxRate;
+  return {
+    gross,
+    tax,
+    income: draw ? 0 : gross - tax,
+    draw: draw ? gross - tax : 0,
+    balance: (balance - gross) * monthFactor(account.annualReturn + change)
+  };
+}
+
+function debtPayment(debt, balance, month) {
+  if (balance <= 0) return { principal: 0, interest: 0 };
+  const interest = balance * debt.annualRate / 12;
+  const payment = month >= debt.payoffMonth ? balance + interest : Math.min(debt.payment, balance + interest);
+  return { principal: payment - interest, interest };
+}
+
+export function confidence(data) {
+  const issues = [];
+  const critical = (path, label, valid, source = data, href = '/inputs') => {
+    const record = source.basis?.[path];
+    const evidenceAge = (Date.parse(data.asOf + '-01') - Date.parse(record?.asOf)) / 86400000;
+    if (!valid) issues.push({ label, href, reason: 'Missing or invalid', missing: true });
+    else if (!record || !['actual', 'estimate'].includes(record.kind) || typeof record.source !== 'string' || !record.source.trim()) {
+      issues.push({ label, href, reason: 'Needs source verification' });
+    } else if (record.reviewRequired) {
+      issues.push({ label, href, reason: 'Review imported categories and confirm the source' });
+    } else if (data.emergencyReserveMonths && record.kind === 'estimate' && !record.confirmed) {
+      issues.push({ label, href, reason: 'Needs source verification' });
+    } else if (!finite(evidenceAge) || evidenceAge > data.maxAgeDays || Date.parse(record.asOf) >= Date.parse(nextMonth(data.asOf))) {
+      issues.push({ label, href, reason: 'Source date is stale or invalid' });
+    }
+  };
+  const needed = (label, valid, reason = 'Missing or invalid') => {
+    if (!valid) issues.push({ label, href: '/inputs', reason, missing: true });
+  };
+  needed('Forecast start month', validMonth(data.asOf));
+  needed('Verification age limit', Number.isInteger(data.maxAgeDays) && data.maxAgeDays > 0);
+  needed('Forecast horizon', Number.isInteger(data.horizon) && data.horizon >= 12 && data.horizon <= 1200);
+  needed('After-tax employment income', amount(data.w2));
+  needed('Monthly contribution', amount(data.contribution) && (!data.contribution || data.accounts?.some(a => a.id === data.contributionAccount)));
+  critical('spending', 'Household monthly spending categories', validSpending(data.spending));
+  for (const [key, label] of Object.entries({ irregular: 'Annual irregular expenses', cash: 'Cash and liquidity', reserves: 'Required reserve balances and targets' })) {
+    const value = data[key];
+    const valid = key === 'reserves' ? Array.isArray(value) && value.every(r => amount(r.balance) && amount(r.target) && typeof r.name === 'string' && r.name.trim()) : amount(value);
+    critical(key, label, valid);
+  }
+  needed('Irregular expense schedule', Number.isInteger(data.irregularMonth) && data.irregularMonth >= 0 && data.irregularMonth <= 12);
+  critical('homeDebt', 'Primary residence mortgage balance, rate and payoff or confirmed none',
+    data.homeDebt === null || validDebt(data.homeDebt));
+  if (countedSpending(data.spending).some(row => row.includesPrimaryMortgage)) {
+    needed('Split the full primary mortgage payment before using the loan schedule', false);
+  }
+  if (data.emergencyReserveMonths) {
+    needed('Emergency reserve balance', data.reserves?.some(isEmergency));
+    if (countedSpending(data.spending).some(row => row.classification === 'escrow-duplicate')) {
+      issues.push({ label: 'Escrow treatment', href: '/inputs#spending', reason: 'Verify the estimate for the retained escrow item.' });
+    }
+  }
+  needed('Investment accounts', Array.isArray(data.accounts));
+  if (data.rentalStatus === 'stale' && Array.isArray(data.properties)) {
+    issues.push({ label: 'DealStack rental snapshot', href: '/inputs#dealstack', reason: data.rentalIssue || 'Stale snapshot needs verification.' });
+  } else {
+    needed('DealStack rental snapshot', data.rentalStatus === 'connected' && Array.isArray(data.properties), data.rentalIssue);
+  }
+  for (const a of data.accounts ?? []) {
+    const prefix = `accounts.${a.id}.`;
+    critical(prefix + 'balance', `${a.name} balance`, amount(a.balance));
+    critical(prefix + 'taxRate', `${a.name} tax treatment`, percent(a.taxRate));
+    if (a.mode === 'distribution') critical(prefix + 'distribution', `${a.name} distributions`, amount(a.distribution));
+    else needed(`${a.name} planned draw rate`, a.mode === 'draw' && percent(a.drawRate));
+    needed(`${a.name} expected return`, rate(a.annualReturn));
+  }
+  for (const p of data.properties ?? []) {
+    for (const key of ['rent', 'expenses', 'escrow', 'capex', 'reserve', 'tax']) {
+      critical(key, `${p.name} ${key}`, amount(p[key]), p, p.href || '/inputs');
+    }
+    critical('mortgage', `${p.name} mortgage balance, rate and payoff or confirmed none`,
+      Array.isArray(p.mortgages) ? p.mortgages.every(loan => validDebt(loan) && typeof loan.id === 'string')
+        && new Set(p.mortgages.map(loan => loan.id)).size === p.mortgages.length
+        : p.mortgage === null || validDebt(p.mortgage), p, p.href || '/inputs');
+    critical('reserveBalance', `${p.name} reserve balance`, amount(p.reserveBalance), p, p.href || '/inputs');
+    critical('reserveTarget', `${p.name} reserve target`, amount(p.reserveTarget), p, p.href || '/inputs');
+    needed(`${p.name} rental and expense growth`, rate(p.rentGrowth) && rate(p.expenseGrowth));
+    if (p.sale != null) {
+      needed(`${p.name} scheduled sale amount and month`, amount(p.sale.price) && monthIndex(p.sale.month));
+      critical('saleTax', `${p.name} scheduled sale tax`, amount(p.sale.tax), p, p.href || '/inputs');
+      needed(`${p.name} scheduled sale transaction costs`, amount(p.sale.cost));
+    }
+    if (p.purchaseMonth != null) needed(`${p.name} acquisition month`, monthIndex(p.purchaseMonth));
+  }
+  for (const name of scenarios) for (const key of assumptions) {
+    const value = data.assumptions?.[name]?.[key];
+    needed(`${name} ${key}`, rate(value));
+    if (key === 'returnChange' && finite(value)) {
+      needed(`${name} combined account returns`, (data.accounts ?? []).every(a => rate(a.annualReturn + value)));
+    }
+    if (key === 'rentGrowth' && finite(value)) needed(`${name} combined rent growth`, (data.properties ?? []).every(p => rate(p.rentGrowth + value)));
+    if (key === 'expenseGrowth' && finite(value)) needed(`${name} combined expense growth`, (data.properties ?? []).every(p => rate(p.expenseGrowth + value)));
+  }
+  needed('Known events', Array.isArray(data.events) && data.events.every(e => validEvent(e) &&
+    (['obligation', 'spending'].includes(e.type) || data.properties?.some(p => p.id === e.propertyId))));
+  const lastEvent = Math.max(-1, data.homeDebt?.payoffMonth ?? -1, ...(data.events ?? []).map(e => e.month ?? -1),
+    ...(data.properties ?? []).flatMap(p => [...loans(p).map(l => l?.payoffMonth ?? -1), p.sale?.month ?? -1, p.purchaseMonth ?? -1]));
+  if (finite(data.horizon) && data.horizon <= lastEvent) needed('Horizon through the last scheduled event', false);
+  return { status: issues.some(i => i.missing) ? 'Not yet credible' : issues.length ? 'Needs verification' : 'Ready', issues };
+}
+function validMonth(v) { return typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v); }
+function nextMonth(v) {
+  if (!validMonth(v)) return '';
+  return new Date(Date.parse(v + '-01') + 32 * 86400000).toISOString().slice(0, 7) + '-01';
+}
+export function countedSpending(value) {
+  return Array.isArray(value) ? value.filter(row => row && row.review !== 'pending' && row.review !== 'excluded'
+    && row.classification !== 'card-payment'
+    && (row.classification !== 'escrow-duplicate' || (row.review === 'keep' && row.note?.trim()))) : [];
+}
+
+function validSpending(value) {
+  const included = countedSpending(value);
+  return included.length > 0 && included.every(r => typeof r.name === 'string' && r.name.trim() && amount(r.amount)) && included.some(r => r.amount > 0);
+}
+export function loans(p) { return Array.isArray(p.mortgages) ? p.mortgages : p.mortgage ? [{ id: 'mortgage', ...p.mortgage }] : []; }
+function validDebt(d) { return d && amount(d.balance) && amount(d.annualRate) && amount(d.payment) && monthIndex(d.payoffMonth); }
+function validEvent(e) { return monthIndex(e?.month) && (['obligation', 'capex'].includes(e.type) ? amount(e.amount) : finite(e.amount)) && ['obligation', 'spending', 'rent', 'expense', 'tax', 'capex'].includes(e.type)
+  && (['obligation', 'spending'].includes(e.type) || Boolean(e.propertyId)); }
+function percent(value) { return amount(value) && value <= 1; }
+const sum = values => values.reduce((total, v) => total + v, 0);
+const reserveShortfall = reserves => sum(reserves.map(r => Math.max(0, r.target - r.balance)));
+const isEmergency = item => item.kind === 'emergency' || (!item.kind && /^emergency\b/i.test(item.name));
+function monthlyReserves(data, normalizedSpending) {
+  const floor = data.emergencyReserveMonths * Math.max(0, normalizedSpending);
+  return data.reserves.map(item => data.emergencyReserveMonths && isEmergency(item)
+    ? { ...item, target: Math.max(item.target, floor) } : item);
+}
+
+const meets = (available, needed) => available + 1e-7 >= needed;
+
+function initial(data) {
+  return {
+    cash: data.cash,
+    homeDebt: data.homeDebt?.balance ?? 0,
+    properties: data.properties.map(p => ({ balances: loans(p).map(loan => loan.balance), reserves: p.reserveBalance, sold: false })),
+    accounts: data.accounts.map(a => a.balance)
+  };
+}
+
+function timeline(data, name, start, initialState, employed, compare) {
+  const state = structuredClone(initialState);
+  const a = data.assumptions[name];
+  const ordinarySpending = sum(countedSpending(data.spending).map(r => r.amount));
+  const reserveBalance = sum(data.reserves.map(r => r.balance));
+  const rows = [];
+  const calendarStart = Number(data.asOf.slice(-2));
+  for (let month = start; month < data.horizon; month++) {
+    const opening = employed ? structuredClone(state) : null;
+    const monthEvents = data.events.filter(e => e.month === month);
+    const home = data.homeDebt ? debtPayment(data.homeDebt, state.homeDebt, month) : { principal: 0, interest: 0 };
+    const regular = ordinarySpending * monthFactor(a.spendingGrowth) ** month
+      + sum(data.events.filter(e => e.type === 'spending' && e.month <= month).map(e => e.amount));
+    const annualIrregular = data.irregular * monthFactor(a.spendingGrowth) ** month;
+    const normalizedSpending = regular + annualIrregular / 12 + home.principal + home.interest;
+    const reserveRows = monthlyReserves(data, normalizedSpending);
+    const reserveFloor = sum(reserveRows.map(r => r.target));
+    const reservedCash = reserveShortfall(reserveRows);
+    const actionOK = compare?.(month, state, reservedCash) !== false;
+    let saleProceeds = 0;
+    const rentals = [];
+    let propertyReservesOK = true;
+    for (const [i, p] of data.properties.entries()) {
+      const property = state.properties[i];
+      if (property.sold || month < (p.purchaseMonth ?? 0)) continue;
+      if (p.sale?.month === month) {
+        saleProceeds += p.sale.price - sum(property.balances) - p.sale.cost - p.sale.tax;
+        property.sold = true;
+        property.balances.fill(0);
+        property.reserves = 0;
+        continue;
+      }
+      const loanFlows = loans(p).map((loan, i) => {
+        const flow = debtPayment(loan, property.balances[i], month);
+        property.balances[i] -= flow.principal;
+        return { ...flow, id: loan.id };
+      });
+      const debt = { principal: sum(loanFlows.map(l => l.principal)), interest: sum(loanFlows.map(l => l.interest)) };
+      const age = month - (p.purchaseMonth ?? 0);
+      const events = data.events.filter(e => e.propertyId === p.id && e.month <= month);
+      const step = type => sum(events.filter(e => e.type === type && (type !== 'capex' || e.month === month)).map(e => e.amount));
+      const rental = waterfall({
+        rent: p.rent * monthFactor(p.rentGrowth + a.rentGrowth) ** age + step('rent'),
+        expenses: p.expenses * monthFactor(p.expenseGrowth + a.expenseGrowth) ** age + step('expense'),
+        escrow: p.escrow * monthFactor(p.expenseGrowth + a.expenseGrowth) ** age,
+        capex: p.capex + step('capex'), reserve: p.reserve, tax: p.tax + step('tax'), ...debt
+      });
+      property.reserves += p.reserve;
+      propertyReservesOK &&= meets(property.reserves, p.reserveTarget);
+      rentals.push({ id: p.id, name: p.name, href: p.href, loanFlows, ...rental });
+    }
+    state.homeDebt -= home.principal;
+    const irregular = data.irregularMonth === 0 ? annualIrregular / 12
+      : (calendarStart - 1 + month) % 12 + 1 === data.irregularMonth ? annualIrregular : 0;
+    const spending = regular + irregular + home.principal + home.interest;
+    const w2 = employed ? data.w2 * monthFactor(a.incomeGrowth) ** month : 0;
+    const portfolio = data.accounts.map((account, i) => {
+      if (month < (account.startMonth ?? 0)) return { income: 0, draw: 0, balance: state.accounts[i] };
+      return distribution(account, state.accounts[i], a.returnChange);
+    });
+    state.accounts = portfolio.map(account => account.balance);
+    const rentalCash = sum(rentals.map(r => r.cash));
+    const investmentCash = sum(portfolio.map(p => p.income));
+    const sustainable = rentalCash + investmentCash;
+    const draw = sum(portfolio.map(p => p.draw));
+    const obligations = sum(monthEvents.filter(e => e.type === 'obligation').map(e => e.amount));
+    const extraContribution = state.extraContribution ?? 0;
+    const contribution = data.contribution + extraContribution;
+    const contributionIndex = data.accounts.findIndex(account => account.id === data.contributionAccount);
+    const net = w2 + sustainable + draw - spending - obligations - contribution;
+    state.cash += net + saleProceeds;
+    if (contributionIndex >= 0) state.accounts[contributionIndex] += data.contribution;
+    if (extraContribution) state.accounts[state.extraContributionIndex] += extraContribution;
+    const fundingOK = meets(state.cash, 0);
+    const reservesOK = propertyReservesOK && meets(state.cash, reservedCash);
+    rows.push({ month, opening, rentals, w2, sustainable, rentalCash, investmentCash, draw, spending, regular, irregular, home, obligations, contribution, saleProceeds,
+      normalizedSpending, availableCash: opening ? Math.max(0, opening.cash - reservedCash) : null,
+      emergencyTarget: sum(reserveRows.filter(isEmergency).map(r => r.target)),
+      propertyReserveFloor: sum(data.properties.filter((p, i) => !state.properties[i].sold && month >= (p.purchaseMonth ?? 0)).map(p => p.reserveTarget)),
+      cash: state.cash, reserveFloor, reserveBalance, reservedCash, propertyReservesOK, coverage: spending > 0 ? sustainable / spending : null,
+      available: Math.max(0, net), checks: {
+        obligations: fundingOK || obligations + contribution + sum(rentals.map(r => r.principal + r.interest)) === 0,
+        reserves: reservesOK,
+        liquidity: actionOK && meets(state.cash, reservedCash),
+        spending: meets(sustainable + draw, spending)
+      }
+    });
+    if (!employed && Object.values(rows.at(-1).checks).includes(false)) break;
+  }
+  return rows;
+}
+
+function calculate(data, check, compare) {
+  const position = {
+    recordedSpending: validSpending(data.spending) ? sum(countedSpending(data.spending).map(row => row.amount)) : null,
+    recordedCash: amount(data.cash) ? data.cash : null,
+    employmentIncome: amount(data.w2) ? data.w2 : null,
+    monthlyIrregular: amount(data.irregular) ? data.irregular / 12 : null,
+    savingsTransfer: amount(data.mortgageSavings?.monthlyTransfer) ? data.mortgageSavings.monthlyTransfer : null
+  };
+  if (position.recordedSpending != null && position.monthlyIrregular != null) {
+    position.monthlyBudget = position.recordedSpending + position.monthlyIrregular;
+    if (amount(data.emergencyReserveMonths)) position.householdEmergencyTarget = position.monthlyBudget * data.emergencyReserveMonths;
+    if (position.employmentIncome != null && position.savingsTransfer != null) {
+      position.remainingAfterTransfer = position.employmentIncome - position.monthlyBudget - position.savingsTransfer;
+    }
+  }
+  if (check.status === 'Not yet credible') {
+    return { confidence: check, position, current: null, forecasts: {}, first: null, durable: null };
+  }
+  const forecasts = Object.fromEntries(scenarios.map(name => [name, timeline(data, name, 0, initial(data), true, compare)]));
+  const base = forecasts.base;
+  const scenarioDates = Object.fromEntries(scenarios.map(name => {
+    const rows = forecasts[name];
+    const first = rows.find(r => r.coverage != null && meets(r.coverage, 1))?.month ?? null;
+    let durable = null;
+    let constraint = null;
+    let constraintMonth = null;
+    for (const row of rows) {
+      const path = timeline(data, name, row.month, row.opening, false, compare);
+      const failed = path.find(r => Object.values(r.checks).some(passed => !passed));
+      if (!failed) {
+        durable = row.month;
+        constraint = null;
+        constraintMonth = null;
+        break;
+      }
+      if (constraint == null) {
+        constraint = Object.keys(failed.checks).filter(key => !failed.checks[key]).join(', ');
+        constraintMonth = failed.month;
+      }
+    }
+    return [name, { first, durable: check.status === 'Ready' ? durable : null, constraint, constraintMonth,
+      ...(name === 'conservative' ? { provisional: durable } : {}) }];
+  }));
+  const { durable, constraint } = scenarioDates.conservative;
+  const first = scenarioDates.base.first;
+  const current = base[0];
+  const normalizedSpending = current.regular + data.irregular / 12 + current.home.principal + current.home.interest;
+  return { confidence: check, position, forecasts, scenarioDates, first, durable: check.status === 'Ready' ? durable : null, constraint,
+    current: { ...current, normalizedSpending, coverage: normalizedSpending > 0 ? current.sustainable / normalizedSpending : null,
+      gap: Math.max(0, normalizedSpending - current.sustainable),
+      annualGap: Math.max(0, normalizedSpending - current.sustainable) * 12,
+      totalReserveTarget: current.reserveFloor + current.propertyReserveFloor,
+      reinvestment: Math.max(0, current.w2 + current.sustainable - normalizedSpending - current.obligations - current.contribution) } };
+}
+
+export function evaluate(data, decision, saved = []) {
+  const check = confidence(data);
+  const baseline = calculate(data, check);
+  const alternatives = saved.map(input => ({ type: input.type, result: compareDecision(data, baseline, input) }));
+  alternatives.sort((a, b) => {
+    const left = a.result.alternative?.durable ?? Infinity;
+    const right = b.result.alternative?.durable ?? Infinity;
+    if (left !== right) return left < right ? -1 : 1;
+    return (b.result.annualDelta ?? -Infinity) - (a.result.annualDelta ?? -Infinity) || 0;
+  });
+  const selected = decision ? alternatives.find(item => item.type === decision.type)?.result ?? compareDecision(data, baseline, decision) : null;
+  return { baseline, decision: selected, alternatives };
+}
+
+export const decisionTypes = ['payoff', 'acquire', 'lump', 'contribution', 'sell'];
+
+function compareDecision(data, baseline, decision) {
+  const incomplete = reason => ({ status: 'Incomplete', reason });
+  const { type, month, tax, cost, funding, forgoneReturn, accountId } = decision;
+  if (!baseline.current || !decisionTypes.includes(type) || !monthIndex(month) || month + 12 > data.horizon) {
+    return incomplete('Provide baseline inputs and an action month with 12 forecast months remaining.');
+  }
+  if (!amount(tax) || !amount(cost) || !rate(forgoneReturn)) {
+    return incomplete('Enter estimated tax, transaction costs and the annual return given up. Confirm zero amounts explicitly.');
+  }
+  const fund = type === 'sell' ? 'sale' : type === 'contribution' ? 'surplus' : 'cash';
+  if (funding !== fund) return incomplete(`Identify the funding source as ${fund}.`);
+  const changed = structuredClone(data);
+  const propertyIndex = data.properties.findIndex(p => p.id === decision.propertyId);
+  const property = data.properties[propertyIndex];
+  const accountIndex = data.accounts.findIndex(a => a.id === accountId);
+  if (['lump', 'contribution', 'sell'].includes(type) && accountIndex < 0) return incomplete('Choose an investment account.');
+  if (['payoff', 'sell'].includes(type) && (!property || month < (property.purchaseMonth ?? 0) || property.sale?.month <= month)) {
+    return incomplete('Choose a property held at the action month.');
+  }
+  const propertyLoans = property ? loans(property) : [];
+  const selectedLoan = propertyLoans.length === 1 ? 0 : propertyLoans.findIndex(l => l.id === decision.loanId);
+  if (type === 'payoff' && selectedLoan < 0) return incomplete('Choose the mortgage to pay off.');
+  if (['acquire', 'lump', 'contribution', 'sell'].includes(type) && (!amount(decision.amount) || !decision.amount)) {
+    return incomplete('Enter the acquisition cash, investment, contribution increase or gross sale price.');
+  }
+  if (type === 'acquire') {
+    const purchase = decision.property;
+    const hasPurchaseTerms = purchase?.purchasePrice != null || purchase?.downPayment != null;
+    if (hasPurchaseTerms && (!amount(purchase.purchasePrice) || !amount(purchase.downPayment)
+      || purchase.downPayment > purchase.purchasePrice || decision.amount < purchase.downPayment + (purchase.reserveBalance ?? 0)
+      || Math.abs((purchase.mortgage?.balance ?? 0) - (purchase.purchasePrice - purchase.downPayment)) > 0.01)) {
+      return incomplete('Enter a valid purchase price and down payment. Cash at closing must include down payment and initial reserves.');
+    }
+    if (!purchase?.name || !rentalFields.every(k => finite(purchase[k])) || !amount(purchase.reserveBalance) ||
+      !amount(purchase.reserveTarget) || purchase.reserveBalance < purchase.reserveTarget ||
+      !(purchase.mortgage === null || validDebt(purchase.mortgage)) || purchase.mortgage?.payoffMonth >= data.horizon ||
+      purchase.mortgage?.payoffMonth < month ||
+      !rentalFields.slice(0, 6).every(k => amount(purchase[k])) ||
+      decision.amount < purchase.reserveBalance ||
+      !scenarios.every(name => rate(purchase.rentGrowth + data.assumptions[name].rentGrowth) &&
+        rate(purchase.expenseGrowth + data.assumptions[name].expenseGrowth))) {
+      return incomplete('Enter the acquisition operations, funded opening reserves, growth and financing or confirm no mortgage.');
+    }
+    changed.properties.push({ ...purchase, id: 'decision-acquisition', purchaseMonth: month });
+  }
+  function terms(row) {
+    const balances = row.opening.properties[propertyIndex]?.balances ?? [];
+    const debt = type === 'payoff' ? balances[selectedLoan] : sum(balances);
+    const largestCashUse = type === 'payoff' ? debt : ['acquire', 'lump'].includes(type) ? decision.amount : 0;
+    const capital = largestCashUse + cost + tax;
+    const proceeds = type === 'sell' ? decision.amount - debt - cost - tax : 0;
+    return { debt, capital, proceeds };
+  }
+  let availableFunding = Infinity;
+  for (const name of scenarios) {
+    const row = baseline.forecasts[name][month];
+    const { debt, capital, proceeds } = terms(row);
+    if (type === 'payoff' && debt <= 0) return incomplete('The mortgage is already paid at the action month.');
+    if (type === 'sell' && proceeds < 0) return incomplete(`Sale proceeds fall short by ${money(-proceeds)} in the ${name} forecast.`);
+    if (type === 'sell') {
+      availableFunding = Math.min(availableFunding, proceeds);
+      continue;
+    }
+    const floor = row.reservedCash;
+    const cashAvailable = type === 'contribution' ? Math.min(row.available, Math.max(0, row.cash - floor)) : Math.max(0, row.opening.cash - floor);
+    availableFunding = Math.min(availableFunding, cashAvailable);
+    const required = capital + (type === 'contribution' ? decision.amount : 0);
+    if (!meets(cashAvailable, required)) return incomplete(`Funding shortfall of ${money(required - cashAvailable)} in the ${name} forecast after reserves.`);
+    if (type === 'contribution' && baseline.forecasts[name].slice(month).some((r, index) => !meets(r.available, decision.amount + (index === 0 ? capital : 0)))) {
+      return incomplete(`Monthly surplus does not fund the added contribution throughout the ${name} forecast.`);
+    }
+  }
+
+  const alternative = calculate(changed, baseline.confidence, (currentMonth, state, floor) => {
+    if (currentMonth !== month) return;
+    const { capital, proceeds } = terms({ opening: state });
+    if (type === 'sell') {
+      const sold = state.properties[propertyIndex];
+      sold.sold = true;
+      sold.balances.fill(0);
+      sold.reserves = 0;
+      state.accounts[accountIndex] += proceeds;
+      return;
+    }
+    const actionFunded = meets(state.cash, capital + floor);
+    state.cash -= capital;
+    if (type === 'payoff') state.properties[propertyIndex].balances[selectedLoan] = 0;
+    if (type === 'lump') state.accounts[accountIndex] += decision.amount;
+    if (type === 'contribution') {
+      state.extraContribution = decision.amount;
+      state.extraContributionIndex = accountIndex;
+    }
+    return actionFunded;
+  });
+
+  const before = baseline.forecasts.base.slice(month, month + 12);
+  const after = alternative.forecasts.base.slice(month, month + 12);
+  const { capital, proceeds, debt } = terms(before[0]);
+  const moved = type === 'sell' ? proceeds : type === 'contribution' ? decision.amount * 12 + capital : capital;
+  return {
+    status: 'Costed', funding, availableFunding,
+    relativeMonths: baseline.scenarioDates?.conservative?.provisional != null && alternative.scenarioDates?.conservative?.provisional != null
+      ? baseline.scenarioDates.conservative.provisional - alternative.scenarioDates.conservative.provisional : null, capital: type === 'sell' ? debt + tax + cost : capital,
+    recurringCapital: type === 'contribution' ? decision.amount : 0,
+    fundingImpact: type === 'contribution' ? 'Reduces monthly free cash by the added contribution.'
+      : type === 'sell' ? 'Removes rental cash flow, property reserves and future loan events.'
+      : 'Uses unreserved cash and gives up its entered annual return.',
+    tax, cost, proceeds, opportunityCost: moved * forgoneReturn,
+    interestSaved: type === 'payoff'
+      ? sum(baseline.forecasts.base.slice(month).flatMap(r => r.rentals.filter(p => p.id === property.id).flatMap(p => p.loanFlows.filter(l => l.id === propertyLoans[selectedLoan].id).map(l => l.interest)))) : null,
+    annualDelta: sum(after.map(r => r.sustainable)) - sum(before.map(r => r.sustainable)),
+    liquidityDelta: after[0].cash - before[0].cash,
+    reserveFloor: after[0].reserveFloor,
+    propertyReservesOK: after[0].propertyReservesOK,
+    relevantPropertyReserveChange: type === 'sell' ? -before[0].opening.properties[propertyIndex].reserves
+      : type === 'acquire' ? decision.property.reserveBalance : 0,
+    saleTaxWarning: type === 'sell' && decision.recapture !== 'yes',
+    alternative
+  };
+}
+
+export function monthLabel(asOf, month) {
+  if (month == null || !validMonth(asOf)) return '—';
+  const date = new Date(asOf + '-01T00:00:00Z');
+  date.setUTCMonth(date.getUTCMonth() + month);
+  return date.toISOString().slice(0, 7);
+}
