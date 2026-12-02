@@ -53,7 +53,12 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
   // Private forecast overlay (#21), read-only. Older databases may not have the table yet.
   let activeDraft = draft;
 
-  const saved = () => ({ inputs: record?.inputs ?? {}, decision: record?.decision ?? null,
+  // Like the Worker: a saved start month wins; if none was saved, use the private settings' one.
+  const savedInputs = () => {
+    const inputs = record?.inputs ?? {};
+    return !inputs.asOf && activeDraft?.settings?.asOf ? { ...inputs, asOf: activeDraft.settings.asOf } : inputs;
+  };
+  const saved = () => ({ inputs: savedInputs(), decision: record?.decision ?? null,
     change: record?.change_summary ?? null, lastSnapshot: record?.dealstack_snapshot ?? null });
   const snapshot = () => {
     if (!live) return fixtures.rental ?? unavailable;

@@ -28,9 +28,9 @@ export function inputData(inputs, snapshot, live, draft = null, sample = {}) {
       && (data.mortgageSavings.balance == null || data.mortgageSavings.balance === profile.cash.priorFinancialFreedomBalance)) data.mortgageSavings = {
       ...data.mortgageSavings, balance: profile.cash.financialFreedom, estimatedBalance: true
     };
-    if (profile.ledger?.towergateCreditsReclassified && Array.isArray(data.spending)) data.spending = data.spending.map(row =>
+    if (profile.ledger?.rentalCreditsReclassified && Array.isArray(data.spending)) data.spending = data.spending.map(row =>
       row.name === 'Possible rental credits' && row.review === 'pending'
-        ? { ...row, review: 'excluded', note: 'Owner confirmed these credits belong to Towergate rent.' } : row);
+        ? { ...row, review: 'excluded', note: 'Owner confirmed these credits are rental income.' } : row);
     if (data.rentalStatus === 'connected' && profile.rentals?.some(rental => rental.sharedWithHousehold && !rental.sharedAllocationVerified)) {
       data.properties = [];
       data.rentalStatus = 'unavailable';
