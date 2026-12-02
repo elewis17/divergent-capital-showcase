@@ -26,7 +26,7 @@ export function masterDataTotals(records) {
 }
 
 // Applies one Master Data section edit. Returns the next records, or 'bad-form' / 'stale'.
-// Shared by the Sites Worker and the Pages build (#20).
+// Used by the Pages build (#20).
 export function applyMasterDataEdit(saved, form) {
   const section = saved.sections.find(section => section.id === form.section);
   if (!section || !form.cell || typeof form.cell !== 'object') return 'bad-form';

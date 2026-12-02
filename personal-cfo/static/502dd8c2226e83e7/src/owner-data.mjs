@@ -1,5 +1,5 @@
-// Shared by the Sites Worker and the Pages build (#20), so both compute the same forecast
-// inputs and change summaries. Moved unchanged from deploy/sites/worker.mjs.
+// Forecast inputs and change summaries for the Pages build (#20). Originally from the
+// ChatGPT Sites Worker, retired in #25.
 import { assumptions, loans, money, monthLabel, scenarios } from './engine.mjs';
 
 export function inputData(inputs, snapshot, live, draft = null, sample = {}) {
