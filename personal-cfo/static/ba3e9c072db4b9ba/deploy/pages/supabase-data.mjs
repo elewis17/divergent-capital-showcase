@@ -1,0 +1,136 @@
+// Live data layer for the Pages build (#20). Same shape as stub-data.mjs, backed by the
+// household tables from #17 (cfo_ in production, uat_cfo_ in UAT). Every request sends the
+// signed-in user's token, and row-level security limits it to their household.
+//
+// Rules carried over from the Sites Worker:
+// - Saves are revision-checked. A save based on stale data changes nothing and says so.
+// - A prepared import is claimed once, only into an empty record.
+// - Master Data edits never touch the forecast inputs.
+// - Without a DealStack connection, rentals show as unavailable (or the last snapshot for the
+//   same month, marked stale). Same as production today.
+import { decisionTypes, evaluate } from '../../src/engine.mjs';
+import { applyMasterDataEdit } from '../../src/master-data.mjs';
+import { compareChanges, inputData } from '../../src/owner-data.mjs';
+import { decisionSet, normalizeDecision, normalizeInputs } from '../../src/records.mjs';
+
+export const staleMessage = 'This record changed somewhere else. Reload before saving.';
+const unavailable = { properties: [], rentalStatus: 'unavailable', rentalIssue: 'The live DealStack connection requires setup.' };
+
+export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, householdId, live, sample = {},
+  fixtures = {}, draft = null, request = (...args) => fetch(...args) }) {
+  if (!/^(uat_)?cfo_$/.test(prefix)) throw new Error('Unknown table prefix.');
+  const table = name => new URL(`/rest/v1/${prefix}${name}`, supabaseUrl);
+  const headers = extra => ({ apikey: anonKey, Authorization: `Bearer ${accessToken}`, 'Content-Type': 'application/json', ...extra });
+  const scoped = (name, query = {}) => {
+    const url = table(name);
+    url.search = new URLSearchParams({ household_id: `eq.${householdId}`, ...query });
+    return url;
+  };
+  async function call(url, init = {}) {
+    const response = await request(url, { cache: 'no-store', redirect: 'error', ...init, headers: headers(init.headers) });
+    if (!response.ok) throw new Error(`Personal CFO storage returned ${response.status}.`);
+    return response.status === 204 ? null : response.json();
+  }
+  const one = async name => (await call(scoped(name, { select: '*' })))[0] ?? null;
+
+  // Insert when there's no row yet; otherwise update only if the revision still matches.
+  async function write(name, row, fields) {
+    if (!row) {
+      // If another tab created the row first, the insert conflicts (409): treat it as stale.
+      const response = await request(table(name), { method: 'POST', cache: 'no-store', redirect: 'error',
+        headers: headers({ Prefer: 'return=representation' }), body: JSON.stringify({ household_id: householdId, ...fields }) });
+      if (response.status === 409) return null;
+      if (!response.ok) throw new Error(`Personal CFO storage returned ${response.status}.`);
+      return (await response.json())[0] ?? null;
+    }
+    const [updated] = await call(scoped(name, { revision: `eq.${row.revision}` }), { method: 'PATCH',
+      headers: { Prefer: 'return=representation' }, body: JSON.stringify(fields) });
+    return updated ?? null;
+  }
+
+  let record = null;
+  let master = null;
+  // Private forecast overlay (#21), read-only. Older databases may not have the table yet.
+  let activeDraft = draft;
+
+  // Like the Worker: a saved start month wins; if none was saved, use the private settings' one.
+  const savedInputs = () => {
+    const inputs = record?.inputs ?? {};
+    return !inputs.asOf && activeDraft?.settings?.asOf ? { ...inputs, asOf: activeDraft.settings.asOf } : inputs;
+  };
+  const saved = () => ({ inputs: savedInputs(), decision: record?.decision ?? null,
+    change: record?.change_summary ?? null, lastSnapshot: record?.dealstack_snapshot ?? null });
+  const snapshot = () => {
+    if (!live) return fixtures.rental ?? unavailable;
+    const { inputs, lastSnapshot } = saved();
+    return lastSnapshot && lastSnapshot.asOf === inputs.asOf && lastSnapshot.snapshot?.properties
+      ? { ...unavailable, rentalStatus: 'stale', lastRentalSnapshot: lastSnapshot.snapshot.snapshotAsOf, properties: lastSnapshot.snapshot.properties }
+      : unavailable;
+  };
+  const data = review => review && fixtures.reviewData ? fixtures.reviewData(review) : inputData(saved().inputs, snapshot(), live, activeDraft, sample);
+
+  return {
+    async load() {
+      const [records, masterRow, settings] = await Promise.all([one('owner_records'), one('master_data'), one('owner_settings').catch(() => null)]);
+      [record, master] = [records, masterRow];
+      if (settings?.forecast_draft) activeDraft = settings.forecast_draft;
+      const empty = !record || Object.keys(record.inputs ?? {}).length === 0;
+      if (empty) {
+        const pending = await one('pending_owner_import');
+        if (pending && Array.isArray(pending.inputs?.spending)) {
+          const claimed = await write('owner_records', record, { inputs: pending.inputs });
+          if (claimed) {
+            record = claimed;
+            await call(scoped('pending_owner_import'), { method: 'DELETE' });
+          }
+        }
+      }
+      return this;
+    },
+
+    data,
+    change: () => saved().change,
+    decisions: review => review && fixtures.demoDecisions ? fixtures.demoDecisions
+      : saved().decision || live ? decisionSet(saved().decision) : (fixtures.demoDecisions ?? decisionSet(null)),
+    masterData: () => master ? { revision: master.revision, ...master.records } : (live ? null : fixtures.masterData ?? null),
+
+    async saveInputs(form) {
+      const before = data();
+      const next = normalizeInputs(form, before);
+      const nextSnapshot = live && next.asOf !== saved().inputs.asOf ? unavailable : snapshot();
+      const change = compareChanges(evaluate(before).baseline,
+        evaluate(inputData(next, nextSnapshot, live, activeDraft, sample)).baseline, next.asOf, before.asOf);
+      const updated = await write('owner_records', record, { inputs: next, change_summary: change && JSON.parse(change) });
+      if (!updated) return staleMessage;
+      record = updated;
+    },
+
+    async saveDecision(form) {
+      const next = normalizeDecision(form);
+      if (!decisionTypes.includes(next.type)) return 'Choose a decision to compare.';
+      const current = data();
+      const evaluated = evaluate(current, next);
+      const old = this.decisions();
+      const updatedSet = { selected: '', entries: { ...old.entries, [next.type]: next } };
+      const before = evaluate(current, old.entries[next.type]).decision?.alternative ?? evaluated.baseline;
+      const change = compareChanges(before, evaluated.decision?.alternative ?? evaluated.baseline, current.asOf);
+      const updated = await write('owner_records', record, { decision: updatedSet, change_summary: change && JSON.parse(change) });
+      if (!updated) return staleMessage;
+      record = updated;
+    },
+
+    async saveMasterData(form) {
+      const current = this.masterData();
+      if (!current) return 'No master records loaded.';
+      let next;
+      try { next = applyMasterDataEdit(current, form); } catch { return 'Check the highlighted values.'; }
+      if (next === 'bad-form') return 'Choose a valid section.';
+      if (next === 'stale') return staleMessage;
+      // The first save starts from the fixture (UAT), so continue its revision count instead of
+      // restarting at 1, or a form loaded before this save would still pass the check.
+      const updated = await write('master_data', master, master ? { records: next } : { records: next, revision: current.revision + 1 });
+      if (!updated) return staleMessage;
+      master = updated;
+    },
+  };
+}

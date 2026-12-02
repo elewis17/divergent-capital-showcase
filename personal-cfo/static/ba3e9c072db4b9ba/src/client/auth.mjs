@@ -1,0 +1,101 @@
+// Browser sign-in for the Pages build (ADR 0001, issue #18).
+// Supabase Google sign-in with PKCE, using plain fetch like src/server.mjs. No libraries.
+// The session lives in sessionStorage, so it ends when the tab closes. Every data request
+// sends the access token; there are no cookies, so there's nothing for CSRF to abuse.
+//
+// Usage from the page shell:
+//   const auth = createAuth({ supabaseUrl, anonKey, prefix: 'uat_cfo_', base: '/uat/personal-cfo/' });
+//   if (location.pathname.endsWith('/auth/callback/')) await auth.finishSignIn(location.href);
+//   const state = await auth.access();   // { status: 'signed-out' | 'not-authorized' | 'ok', session, householdId }
+
+const verifierKey = 'cfo:pkce-verifier';
+const returnKey = 'cfo:return-to';
+const sessionKey = 'cfo:session';
+const refreshMargin = 60;
+
+const base64url = bytes => btoa(String.fromCharCode(...new Uint8Array(bytes)))
+  .replaceAll('+', '-').replaceAll('/', '_').replace(/=+$/, '');
+
+export function createAuth({ supabaseUrl, anonKey, prefix, base, origin = globalThis.location?.origin,
+  storage = globalThis.sessionStorage, request = (...args) => fetch(...args), navigate = url => globalThis.location.assign(url),
+  now = () => Math.floor(Date.now() / 1000), crypto = globalThis.crypto }) {
+  if (!/^(uat_)?cfo_$/.test(prefix)) throw new Error('Unknown table prefix.');
+  if (!base.startsWith('/') || !base.endsWith('/')) throw new Error('Base path must start and end with a slash.');
+  const api = path => new URL(path, supabaseUrl);
+  const callback = new URL(`${base}auth/callback/`, origin).href;
+  const headers = (token = anonKey) => ({ apikey: anonKey, Authorization: `Bearer ${token}`, 'Content-Type': 'application/json' });
+  const read = key => { try { return JSON.parse(storage.getItem(key) ?? 'null'); } catch { return null; } };
+  const write = (key, value) => value === null ? storage.removeItem(key) : storage.setItem(key, JSON.stringify(value));
+
+  // Only remember paths inside this app, so a crafted link can't bounce the owner elsewhere.
+  const safeReturn = path => typeof path === 'string' && path.startsWith(base) && !path.startsWith(`${base}auth/`) && !path.includes('//')
+    ? path : base;
+
+  async function token(grant, body) {
+    const url = api('/auth/v1/token');
+    url.searchParams.set('grant_type', grant);
+    const response = await request(url, { method: 'POST', headers: headers(), body: JSON.stringify(body), cache: 'no-store', redirect: 'error' });
+    if (!response.ok) return null;
+    const result = await response.json();
+    if (!result.access_token || !result.refresh_token || !result.user?.id || !(result.expires_in > 0)) return null;
+    const session = { accessToken: result.access_token, refreshToken: result.refresh_token,
+      expiresAt: now() + result.expires_in, userId: result.user.id, email: result.user.email ?? null };
+    write(sessionKey, session);
+    return session;
+  }
+
+  return {
+    callback,
+
+    async startSignIn(returnTo = base) {
+      const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
+      const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
+      write(verifierKey, verifier);
+      write(returnKey, safeReturn(returnTo));
+      const url = api('/auth/v1/authorize');
+      url.search = new URLSearchParams({ provider: 'google', redirect_to: callback, code_challenge: challenge, code_challenge_method: 's256' });
+      navigate(url.href);
+    },
+
+    // Returns the in-app path to continue to, or null if the sign-in didn't complete.
+    async finishSignIn(href) {
+      const code = new URL(href).searchParams.get('code');
+      const verifier = read(verifierKey);
+      const returnTo = safeReturn(read(returnKey));
+      write(verifierKey, null);
+      write(returnKey, null);
+      if (!code || !verifier) return null;
+      return await token('pkce', { auth_code: code, code_verifier: verifier }) ? returnTo : null;
+    },
+
+    async session() {
+      const saved = read(sessionKey);
+      if (!saved?.accessToken) return null;
+      if (saved.expiresAt - refreshMargin > now()) return saved;
+      const refreshed = await token('refresh_token', { refresh_token: saved.refreshToken }).catch(() => null);
+      if (!refreshed) write(sessionKey, null);
+      return refreshed;
+    },
+
+    // Signed in isn't enough: the user must be a member of a household in these tables.
+    async access() {
+      const session = await this.session();
+      if (!session) return { status: 'signed-out' };
+      const url = api(`/rest/v1/${prefix}household_members`);
+      url.search = new URLSearchParams({ select: 'household_id', user_id: `eq.${session.userId}` });
+      const response = await request(url, { headers: headers(session.accessToken), cache: 'no-store', redirect: 'error' }).catch(() => null);
+      if (!response?.ok) return { status: response?.status === 401 ? 'signed-out' : 'unavailable' };
+      const [member] = await response.json();
+      return member?.household_id ? { status: 'ok', session, householdId: member.household_id } : { status: 'not-authorized', session };
+    },
+
+    async signOut() {
+      const saved = read(sessionKey);
+      write(sessionKey, null);
+      if (saved?.accessToken) {
+        await request(api('/auth/v1/logout'), { method: 'POST', headers: headers(saved.accessToken), redirect: 'error' }).catch(() => null);
+      }
+      navigate(base);
+    },
+  };
+}

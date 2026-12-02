@@ -1,0 +1,400 @@
+{
+  "revision": 1,
+  "effectiveDate": "2026-11-01",
+  "sections": [
+    {
+      "id": "position",
+      "title": "Financial position",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Asset",
+          "type": "text"
+        },
+        {
+          "label": "Balance",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "A01",
+          "Example mortgage savings",
+          37500
+        ],
+        [
+          "A02",
+          "Example rental cash",
+          18300
+        ],
+        [
+          "A03",
+          "Example employer stock",
+          12300
+        ],
+        [
+          "A04",
+          "Example retirement account",
+          78000
+        ],
+        [
+          "A05",
+          "Example property equity",
+          265000
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "employment",
+      "title": "Employment income",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Description",
+          "type": "text"
+        },
+        {
+          "label": "Monthly",
+          "type": "currency"
+        },
+        {
+          "label": "Annual",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "I01",
+          "Example salary",
+          12296.666666666666,
+          147560
+        ],
+        [
+          "I02",
+          "Example bonus",
+          null,
+          9250
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "properties",
+      "title": "Real estate holdings",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Property",
+          "type": "text"
+        },
+        {
+          "label": "Type",
+          "type": "text"
+        },
+        {
+          "label": "Monthly rent",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "P01",
+          "Example Rental A",
+          "Residential",
+          5100
+        ],
+        [
+          "P02",
+          "Example Rental B",
+          "Residential",
+          2600
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "rental-performance",
+      "title": "Rental financial performance",
+      "columns": [
+        {
+          "label": "Metric",
+          "type": "text"
+        },
+        {
+          "label": "Annual",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "Estimated net rental cash flow",
+          53200
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "mortgage",
+      "title": "Mortgage and debt",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Property",
+          "type": "text"
+        },
+        {
+          "label": "Balance",
+          "type": "currency"
+        },
+        {
+          "label": "Annual rate",
+          "type": "number"
+        },
+        {
+          "label": "Monthly payment",
+          "type": "currency"
+        },
+        {
+          "label": "Target month",
+          "type": "text"
+        },
+        {
+          "label": "Estimated annual tax",
+          "type": "currency"
+        },
+        {
+          "label": "Estimated annual insurance",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "L01",
+          "Example residence",
+          151200,
+          0.051,
+          2180,
+          "2031-03",
+          3910,
+          1080
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "accounts",
+      "title": "Investment accounts",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Account",
+          "type": "text"
+        },
+        {
+          "label": "Access",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "A01",
+          "Example mortgage savings",
+          "Liquid"
+        ],
+        [
+          "A04",
+          "Example retirement account",
+          "Restricted"
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "events",
+      "title": "Forecast events",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Event",
+          "type": "text"
+        },
+        {
+          "label": "Month",
+          "type": "text"
+        },
+        {
+          "label": "Impact",
+          "type": "currency"
+        }
+      ],
+      "rows": [
+        [
+          "E01",
+          "Example bonus",
+          "2030-04",
+          6250
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "ledger",
+      "title": "Ledger corrections",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Description",
+          "type": "text"
+        },
+        {
+          "label": "Review",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "T01",
+          "Example rental credit",
+          "Confirm category"
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "goals",
+      "title": "Financial goals",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Objective",
+          "type": "text"
+        },
+        {
+          "label": "Target",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "G01",
+          "Mortgage funded",
+          "2031-03"
+        ],
+        [
+          "G02",
+          "Durable independence",
+          "Household expense coverage"
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "forecast",
+      "title": "Forecast configuration",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Setting",
+          "type": "text"
+        },
+        {
+          "label": "Value",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "F01",
+          "Projection frequency",
+          "Monthly"
+        ],
+        [
+          "F02",
+          "Starting month",
+          "2026-11"
+        ]
+      ],
+      "rowIds": true
+    },
+    {
+      "id": "rules",
+      "title": "Financial modeling rules",
+      "columns": [
+        {
+          "label": "ID",
+          "type": "text"
+        },
+        {
+          "label": "Rule",
+          "type": "text"
+        }
+      ],
+      "rows": [
+        [
+          "R01",
+          "Count transfers once."
+        ],
+        [
+          "R02",
+          "Keep rental reserves separate from household reserves."
+        ]
+      ],
+      "rowIds": true
+    }
+  ],
+  "totals": {
+    "cash": 55800,
+    "financialAssets": 146100,
+    "estimatedNetWorth": 411100,
+    "grossCompensation": 156810,
+    "monthlyGrossRent": 7700,
+    "annualGrossRent": 92400,
+    "annualRentalNetEstimate": 53200,
+    "impliedAnnualRentalCosts": 39200,
+    "impliedMonthlyRentalCosts": 3266.6666666666665,
+    "monthlyRentalNetEstimate": 4433.333333333333,
+    "annualRentByProperty": {
+      "P01": 61200,
+      "P02": 31200
+    },
+    "balancesByAsset": {
+      "A01": 37500,
+      "A02": 18300,
+      "A03": 12300,
+      "A04": 78000,
+      "A05": 265000
+    },
+    "annualPiti": 26160,
+    "monthlyEscrow": 415.8333333333333,
+    "monthlyPrincipalInterest": 1764.1666666666667,
+    "annualPrincipalInterest": 21170
+  }
+}
