@@ -1,4 +1,4 @@
-import { sample, demoDecisions, reviewData } from '../sites/uat-data.mjs';
+import { sample, demoDecisions, reviewData } from './uat-data.mjs';
 
 const payoff = {
   start: sample.asOf, target: '2031-03', remaining: 113700,
