@@ -16,7 +16,7 @@ import { decisionSet, normalizeDecision, normalizeInputs } from '../../src/recor
 export const staleMessage = 'This record changed somewhere else. Reload before saving.';
 const unavailable = { properties: [], rentalStatus: 'unavailable', rentalIssue: 'The live DealStack connection requires setup.' };
 
-export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, householdId, live, sample = {},
+export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, householdId, live, propertyOwnerId, sample = {},
   fixtures = {}, draft = null, request = (...args) => fetch(...args) }) {
   if (!/^(uat_)?cfo_$/.test(prefix)) throw new Error('Unknown table prefix.');
   const table = name => new URL(`/rest/v1/${prefix}${name}`, supabaseUrl);
@@ -32,6 +32,28 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
     return response.status === 204 ? null : response.json();
   }
   const one = async name => (await call(scoped(name, { select: '*' })))[0] ?? null;
+
+  // The household gate has already passed. DealStack also requires both rows to belong to auth.uid().
+  async function loadHomePurchase() {
+    if (!live) return sample.homePurchase;
+    if (!propertyOwnerId) return;
+    const url = new URL('/rest/v1/mortgages', supabaseUrl);
+    url.search = new URLSearchParams({
+      select: 'properties!inner(purchase_price,acquisition_financing)',
+      user_id: `eq.${propertyOwnerId}`,
+      'properties.user_id': `eq.${propertyOwnerId}`,
+      is_household: 'eq.true',
+      limit: '2',
+    });
+    const rows = await call(url, { signal: AbortSignal.timeout(3500) });
+    if (rows.length !== 1 || !rows[0].properties) return;
+    const { purchase_price, acquisition_financing } = rows[0].properties;
+    if (!(purchase_price > 0)) return;
+    return {
+      purchasePrice: Number(purchase_price),
+      originalPrincipal: acquisition_financing == null ? null : Number(acquisition_financing),
+    };
+  }
 
   // Insert when there's no row yet; otherwise update only if the revision still matches.
   async function write(name, row, fields) {
@@ -50,6 +72,7 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
 
   let record = null;
   let master = null;
+  let homePurchase;
   // Private forecast overlay (#21), read-only. Older databases may not have the table yet.
   let activeDraft = draft;
 
@@ -67,12 +90,16 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
       ? { ...unavailable, rentalStatus: 'stale', lastRentalSnapshot: lastSnapshot.snapshot.snapshotAsOf, properties: lastSnapshot.snapshot.properties }
       : unavailable;
   };
-  const data = review => review && fixtures.reviewData ? fixtures.reviewData(review) : inputData(saved().inputs, snapshot(), live, activeDraft, sample);
+  const data = review => review && fixtures.reviewData ? fixtures.reviewData(review)
+    : { ...inputData(saved().inputs, snapshot(), live, activeDraft, sample), homePurchase };
 
   return {
     async load() {
-      const [records, masterRow, settings] = await Promise.all([one('owner_records'), one('master_data'), one('owner_settings').catch(() => null)]);
+      const [records, masterRow, settings, purchase] = await Promise.all([
+        one('owner_records'), one('master_data'), one('owner_settings').catch(() => null), loadHomePurchase().catch(() => undefined),
+      ]);
       [record, master] = [records, masterRow];
+      homePurchase = purchase;
       if (settings?.forecast_draft) activeDraft = settings.forecast_draft;
       const empty = !record || Object.keys(record.inputs ?? {}).length === 0;
       if (empty) {

@@ -70,6 +70,8 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .cockpit-hero { position: relative; isolation: isolate; border: 1px solid var(--border-raised); border-radius: 24px; background: #0c110e; box-shadow: inset 0 1px rgb(255 255 255 / .04), inset 0 0 80px rgb(61 220 151 / .05), 0 16px 40px rgb(0 0 0 / .30); overflow: clip; }
 .payoff-plan .hero-section dl > div { padding-block: 8px; }
 .payoff-plan .coverage-lead { margin-bottom: 8px; }
+.payoff-savings-heading { font-size: 1rem; margin-top: 10px; }
+.home-purchase summary { min-height: 44px; align-content: center; }
 .payoff-controls .lever-sub { margin-bottom: 7px; }
 .payoff-toggle { flex-direction: row; justify-content: space-between; align-items: center; cursor: pointer; min-height: 52px; border-bottom: 1px solid var(--border); padding: 7px 0; }
 .payoff-toggle strong { color: var(--text); }

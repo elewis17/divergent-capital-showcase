@@ -18,6 +18,9 @@ const propertyCashPlans = sample.properties.map(property => ({
 
 export const fictionalInputs = {
   ...sample,
+  homePurchase: { purchasePrice: 320000, originalPrincipal: 245000 },
+  homeDebt: { balance: mortgage.balance, annualRate: mortgage.annualRate, payment: 1720, payoffMonth: 114 },
+  spending: sample.spending.map(row => row.name === 'Mortgage' ? { ...row, name: 'Property taxes, insurance and other housing costs', amount: row.amount - 1720 } : row),
   mortgageSavings,
   propertyCashPlans,
   financialProfile: {
