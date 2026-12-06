@@ -225,13 +225,23 @@ function ownerFinancialProfile(data) {
   `);
 }
 
-function payoffCockpit(data, baseline, token) {
-  const plan = data.financialProfile.payoff;
+function payoffCockpit(data, baseline, masterData, token) {
+  const profile = data.financialProfile;
+  const recordedPrincipal = masterData?.sections?.find(section => section.id === 'mortgage')?.rows?.find(row => row[0] === 'L01')?.[2];
+  const principal = data.homeDebt === null ? 0 : data.homeDebt?.balance ?? profile.mortgage?.balance ?? recordedPrincipal;
+  const balance = data.mortgageSavings?.balance ?? profile.cash?.financialFreedom;
+  const savedTarget = data.mortgageSavings?.target;
+  const goal = savedTarget > 0 ? savedTarget : principal ?? balance + profile.payoff.remaining;
+  const progress = mortgageSavingsProgress({ balance, target: goal });
+  const funded = progress && principal !== 0 ? Math.min(1, balance / goal) : null;
+  const plan = { ...profile.payoff, remaining: principal === 0 ? 0 : progress?.remaining ?? profile.payoff.remaining };
   const projection = payoffProjection(plan);
   const track = payoffTimeline(plan, projection.date);
-  const balance = data.mortgageSavings?.balance ?? data.financialProfile.cash?.financialFreedom;
-  const funded = Number.isFinite(balance) && balance + plan.remaining > 0 ? balance / (balance + plan.remaining) : null;
-  const goal = Number.isFinite(funded) ? balance + plan.remaining : null;
+  const { purchasePrice, originalPrincipal } = data.homePurchase ?? {};
+  const purchaseEquity = purchasePrice > 0 && Number.isFinite(principal) ? purchasePrice - principal : null;
+  const purchaseCovered = purchaseEquity != null && Number.isFinite(balance) ? purchaseEquity + Math.min(balance, principal) : null;
+  const purchaseProgress = purchaseCovered == null ? null : Math.max(0, purchaseCovered / purchasePrice);
+  const principalReduction = originalPrincipal > 0 && Number.isFinite(principal) ? originalPrincipal - principal : null;
   const budget = baseline.position;
   const toggle = (name, title, detail) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}" checked></label>`;
   return layout('Cockpit', `${confidenceLink(baseline, data)}
@@ -240,13 +250,24 @@ function payoffCockpit(data, baseline, token) {
       <div class="hero-in">
         <section class="hero-section" id="funding-position">
           ${question(1, 'Where am I now?')}
-          <div class="${funded == null ? '' : 'coverage'}">
-            ${funded == null ? '' : ring(funded, 'Goal funded')}
+          <div class="${purchaseProgress == null && funded == null ? '' : 'coverage'}">
+            ${purchaseProgress != null ? ring(purchaseProgress, 'Home covered') : funded == null ? '' : ring(funded, 'Savings funded')}
             <div>
-              <p class="coverage-lead">${goal == null ? `<strong>${e(money(plan.remaining))}</strong> <span class="muted">left to fund</span>`
-                : `<strong>${e(money(balance))}</strong> <span class="muted">of</span> <strong>${e(money(goal))}</strong> <span class="muted">set aside for the mortgage</span> ${chip('estimate')}`}</p>
+              ${purchaseProgress == null ? '' : `<p class="coverage-lead"><strong>${e(money(Math.max(0, purchaseCovered)))} of ${e(money(purchasePrice))}</strong>
+                <span class="muted">covered by equity at purchase price and payoff savings</span> ${chip('estimate')}</p>`}
+              ${purchasePrice > 0 ? `<details class="coverage-detail home-purchase"><summary>Home purchase and mortgage details</summary>${summary([
+                ['Purchase price', money(purchasePrice)],
+                ...(originalPrincipal > 0 ? [['Original mortgage at purchase', money(originalPrincipal)]] : []),
+                ...(Number.isFinite(principal) ? [['Current mortgage principal', money(principal)]] : []),
+                ...(principalReduction == null ? [] : [['Net principal reduction', money(principalReduction) + ' · ' + pct(principalReduction / originalPrincipal)]]),
+                ...(purchaseEquity == null ? [] : [['Equity at purchase price', money(purchaseEquity)]])
+              ])}</details>` : ''}
+              <h2 class="payoff-savings-heading">Payoff savings</h2>
+              <p class="coverage-lead">${principal === 0 ? 'Mortgage balance is paid off.' : funded == null
+                ? `<strong>${e(money(plan.remaining))}</strong> <span class="muted">estimated funding gap</span>`
+                : `<strong>${e(money(balance))} of ${e(money(goal))}</strong> <span class="muted">set aside toward the payoff ${savedTarget > 0 ? 'savings goal' : 'estimate'}</span> ${chip('estimate')}`}</p>
               ${summary([
-                ['Left to fund', money(plan.remaining)],
+                ['Left to save', money(plan.remaining)],
                 ['Monthly funding pace', `<strong class="accent" data-payoff-monthly>${e(money(projection.monthly))}</strong>`],
                 ...[['Take-home pay', budget?.employmentIncome], ['Household budget', budget?.monthlyBudget]]
                   .filter(([, value]) => Number.isFinite(value))
@@ -357,8 +378,8 @@ export function masterDataPage(records, totals, token, saved = false) {
     <div class="stack payoff-details">${groups}</div>`, token, '/inputs', '', false);
 }
 
-export function cockpit({ data, baseline, alternatives = [], change }, token) {
-  if (data.financialProfile?.payoff) return payoffCockpit(data, baseline, token);
+export function cockpit({ data, baseline, alternatives = [], change, masterData }, token) {
+  if (data.financialProfile?.payoff) return payoffCockpit(data, baseline, masterData, token);
   const current = baseline.current;
   const traces = traceViews(data.asOf);
   const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });

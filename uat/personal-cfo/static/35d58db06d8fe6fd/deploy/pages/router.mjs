@@ -52,6 +52,7 @@ if (!auth) {
     try {
       stub = await createSupabaseData({ supabaseUrl: config.supabaseUrl, anonKey: config.anonKey, prefix: config.prefix,
         accessToken: access.session.accessToken, householdId: access.householdId, live: config.live,
+        propertyOwnerId: route === '/' ? access.session.userId : undefined,
         sample: config.live ? {} : fictionalInputs,
         fixtures: config.live ? {} : { rental: { properties: fictionalInputs.properties, rentalStatus: fictionalInputs.rentalStatus }, demoDecisions, reviewData, masterData: fictionalMasterData }
       }).load();
@@ -78,7 +79,7 @@ function forecastPage() {
     property: data.properties?.some(item => item.id === property) ? property : null
   };
   switch (route) {
-    case '/': return cockpit(result, demoToken);
+    case '/': return cockpit({ ...result, masterData: stub.masterData() }, demoToken);
     case '/forecast': return forecast(result, demoToken);
     case '/money-flow': return moneyFlow(result, demoToken);
     case '/decisions': return decisions(result, demoToken, notice);
