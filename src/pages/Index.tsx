@@ -1,6 +1,7 @@
 import { useState, type FormEvent } from "react";
 import { ArrowDown, ArrowRight, ArrowUpRight } from "lucide-react";
 import { Link } from "react-router-dom";
+import { DirectoryHomeLink } from "@/components/DirectoryHomeLink";
 import "./divergent.css";
 
 const email = "admin@divergentcapitalllc.com";
@@ -35,6 +36,7 @@ export default function Index() {
       <header className="dc-header dc-shell">
         <Wordmark />
         <nav aria-label="Main navigation">
+          <DirectoryHomeLink />
           <a href="#approach">Approach</a>
           <a href="#work">Ventures</a>
           <a href="#contact">Contact</a>

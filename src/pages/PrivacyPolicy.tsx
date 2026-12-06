@@ -1,6 +1,6 @@
 import { Building2 } from "lucide-react";
 import { Link } from "react-router-dom";
-import { Button } from "@/components/ui/button";
+import { DirectoryHomeLink } from "@/components/DirectoryHomeLink";
 
 const PrivacyPolicy = () => {
   return (
@@ -8,14 +8,12 @@ const PrivacyPolicy = () => {
       {/* Navigation */}
       <nav className="fixed top-0 w-full bg-background/95 backdrop-blur-sm border-b border-border z-50">
         <div className="max-w-7xl mx-auto px-6 py-4">
-          <div className="flex items-center justify-between">
+          <div className="flex items-center justify-between gap-3">
             <Link to="/" className="flex items-center gap-2">
               <Building2 className="h-8 w-8 text-accent" />
               <span className="text-xl font-semibold text-foreground">Divergent Capital LLC</span>
             </Link>
-            <Link to="/">
-              <Button variant="ghost">Back to Home</Button>
-            </Link>
+            <DirectoryHomeLink />
           </div>
         </div>
       </nav>
