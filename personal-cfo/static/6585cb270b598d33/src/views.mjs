@@ -28,21 +28,25 @@ const icons = {
   confidence: '<path d="M12 3l7 3v5c0 4-2.5 7.5-7 10-4.5-2.5-7-6-7-10V6l7-3zm-3 9 2 2 4-4"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
+export const directoryHomeLink = '<a class="quiet directory-home" href="https://divergentcapitalllc.com/alfred/" aria-label="Home to the Alfred directory">Home</a>';
 export function layout(title, body, token, current = '/', subtitle = '', preview = true) {
   const active = current === '/money-flow' || current === '/confidence' ? '/' : current;
   const nav = (position, links, selected) => `<nav class="${position}" aria-label="Personal CFO">${links.map(([href, label, name]) => `<a href="${href}"${selected === href ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span></a>`).join('')}</nav>`;
+  const brand = `<span class="brand-mark" aria-hidden="true">✦</span><span><b>Personal CFO</b>${token ? `<small class="preview-label">${preview ? 'UAT · Fictional data' : 'Owner only'}</small>` : ''}</span>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>${e(title)} · Personal CFO${preview ? ' UAT' : ''}</title><link rel="stylesheet" href="/assets/app.css"><script type="module" src="/assets/forms.js" data-bind-cfo-forms></script><script defer src="/assets/design.js"></script></head>
   <body class="${token ? 'authenticated' : 'locked'}"><a class="skip" href="#main">Skip to content</a><div class="shell">
     ${token ? `<aside class="desktop-sidebar">${nav('side-nav', desktopLinks, current)}</aside>` : ''}
     <main id="main" tabindex="-1">
-    ${token ? `<div class="app-header"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true">✦</span><span><b>Personal CFO</b><small class="preview-label">${preview ? 'UAT · Fictional data' : 'Owner only'}</small></span></a><form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form></div>` : ''}
+    <div class="app-header">${token ? `<a class="brand" href="/">${brand}</a>` : `<span class="brand">${brand}</span>`}
+      <div class="app-header-actions">${directoryHomeLink}${token ? `<form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form>` : ''}</div>
+    </div>
     <header class="screen-head"><div><h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div></header>${body}</main>${token ? nav('bottom-nav', navLinks, active) : ''}
   </div></body></html>`;
 }
 export function signIn(token, notice = '', google = false) {
   return layout('Personal CFO', `<section class="panel login"><p>Private. Owner sign-in required.</p>${notice ? `<p role="alert">${e(notice)}</p>` : ''}<form method="post" action="/sign-in">${csrf(token)}
   <label>Email<input autocomplete="username" name="email" type="email" required></label>
-  <label>Password<input autocomplete="current-password" name="password" type="password" required></label><button>Sign in</button></form>${google ? `<form method="post" action="/sign-in" class="oauth">${csrf(token)}<button name="provider" value="google">Continue with Google</button></form>` : ''}<a href="https://divergentcapitalllc.com/alfred/">Back to Alfred</a></section>`);
+  <label>Password<input autocomplete="current-password" name="password" type="password" required></label><button>Sign in</button></form>${google ? `<form method="post" action="/sign-in" class="oauth">${csrf(token)}<button name="provider" value="google">Continue with Google</button></form>` : ''}</section>`);
 }
 const forecastBasis = { kind: 'forecast', source: 'Personal CFO calculation engine' };
 const basisLabels = { actual: 'Verified actual', estimate: 'Estimate', assumption: 'Assumption', forecast: 'Forecast' };
@@ -866,6 +870,7 @@ function guideLauncher(preview) {
 export function ownerDirectory(publicView = false) {
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width, initial-scale=1">
     <title>Alfred · Directory preview</title><link rel="stylesheet" href="/assets/app.css"></head><body><main>
+    <div class="app-header">${directoryHomeLink}</div>
     <header class="screen-head"><h1>Alfred</h1><span class="preview-label">UAT directory preview</span></header>
     <section class="panel"><h2>${publicView ? 'Public applications' : 'Owner directory'}</h2>
     ${button('Real Estate Portfolio', 'https://divergentcapitalllc.com/dealstack/')}
