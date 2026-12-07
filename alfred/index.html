@@ -48,6 +48,8 @@ body.wayne{--em:#c9a86a;--em2:#5c4a22}
 .status{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);border-bottom:1px solid var(--line2);padding-bottom:13px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--em);display:inline-block;box-shadow:0 0 10px var(--em);margin-right:7px;animation:pulse 2.8s infinite}@keyframes pulse{50%{opacity:.35}}
 .status .live{color:var(--em)}.status .amb{color:var(--amber)}.status .sp{flex:1}
+.status .company-home{display:inline-flex;align-items:center;min-height:44px;padding:0 12px;border:1px solid var(--line2);border-radius:8px;color:var(--ink);text-decoration:none}
+.status .company-home:hover,.status .company-home:focus-visible{border-color:var(--em);color:var(--em)}
 #sealbtn{background:none;border:0;color:var(--faint);font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;padding:6px}#sealbtn:hover{color:var(--em)}
 /* hero — almost no words */
 .hero{padding:58px 0 6px}
@@ -179,7 +181,7 @@ footer{margin-top:26px;font-family:var(--mono);font-size:10.5px;letter-spacing:.
 
 <div class="wrap">
   <div class="status">
-    <span><span class="dot"></span><span class="live">Project directory</span></span><a href="/" style="color:var(--dim);text-decoration:none">← Divergent Capital</a><span id="clock" class="live">--:--</span>
+    <a class="company-home" href="/" aria-label="Home to Divergent Capital">Home</a><span><span class="dot"></span><span class="live">Project directory</span></span><span id="clock" class="live">--:--</span>
     <span class="sp"></span>
     <button id="sealbtn" title="Replay arrival">Replay arrival</button>
   </div>
