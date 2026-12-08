@@ -3,6 +3,7 @@ export const routes = {
   '/forecast': 'Forecast',
   '/money-flow': 'Money Flow',
   '/decisions': 'Decision Lab',
+  '/decisions/payoff': 'Payoff plan',
   '/decisions/preview': 'Decision preview',
   '/inputs': 'Inputs',
   '/confidence': 'Data Confidence',

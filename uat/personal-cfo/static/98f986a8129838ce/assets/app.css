@@ -56,6 +56,8 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .back-link { display: inline-flex; align-items: center; gap: 6px; min-height: 44px; margin: -6px 0 2px -8px; padding: 0 12px 0 8px; border-radius: 10px; color: var(--muted); font-weight: 650; text-decoration: none; }
 .back-link:hover { color: var(--text); }
 .back-link span { font-size: 1.35rem; line-height: 1; }
+.payoff-line { display: flex; flex-wrap: wrap; align-items: center; gap: 6px 8px; min-height: 44px; margin-top: 12px; padding: 10px 14px; border: 1px solid var(--border); border-radius: 14px; background: var(--raised); color: var(--text); text-decoration: none; }
+.payoff-line:hover { border-color: var(--accent); }
 .panel { min-width: 0; padding: 18px; border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface); box-shadow: inset 0 1px rgb(255 255 255 / .03), 0 12px 32px rgb(0 0 0 / .22); }
 .panel > * + *, .stack > * + * { margin-top: 12px; }
 .confidence-bar, .confidence-summary { margin-bottom: 14px; }

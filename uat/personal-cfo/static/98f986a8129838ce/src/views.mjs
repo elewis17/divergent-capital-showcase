@@ -26,7 +26,7 @@ const navTree = [
     { href: '/review-states', label: 'Review UAT states', contextual: true }] },
   { href: '/forecast', label: 'Forecast', screen: 'Forecast', icon: 'forecast', children: [] },
   { href: '/decisions', label: 'Decisions', screen: 'Decision Lab', icon: 'decisions', children: [
-    { href: '/decisions/preview', label: 'Decision preview', contextual: true }] },
+    { href: '/decisions/payoff', label: 'Payoff plan' }, { href: '/decisions/preview', label: 'Decision preview', contextual: true }] },
   { href: '/inputs', label: 'Inputs', screen: 'Inputs', icon: 'inputs', children: [
     { href: '/master-data', label: 'Master Data' }] }
 ];
@@ -249,7 +249,9 @@ function ownerFinancialProfile(data) {
   `);
 }
 
-function payoffCockpit(data, baseline, masterData, token) {
+// One payoff calculation for the payoff plan screen and the Cockpit's question 3 line, so the two
+// can never disagree. Display only: the math lives in assets/payoff.mjs and engine.mjs.
+function payoffFigures(data, masterData) {
   const profile = data.financialProfile;
   const recordedPrincipal = masterData?.sections?.find(section => section.id === 'mortgage')?.rows?.find(row => row[0] === 'L01')?.[2];
   const principal = data.homeDebt === null ? 0 : data.homeDebt?.balance ?? profile.mortgage?.balance ?? recordedPrincipal;
@@ -260,6 +262,24 @@ function payoffCockpit(data, baseline, masterData, token) {
   const funded = progress && principal !== 0 ? Math.min(1, balance / goal) : null;
   const plan = { ...profile.payoff, remaining: principal === 0 ? 0 : progress?.remaining ?? profile.payoff.remaining };
   const projection = payoffProjection(plan);
+  return { profile, principal, balance, savedTarget, goal, progress, funded, plan, projection };
+}
+const shortMonth = month => month ? new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
+  .format(new Date(month + '-01T00:00:00Z')) : null;
+function payoffLine(data, masterData) {
+  if (!data.financialProfile?.payoff) return '';
+  const { principal, balance, goal, projection } = payoffFigures(data, masterData);
+  if (principal === 0) return '';
+  const estimate = shortMonth(projection.date);
+  return `<a class="payoff-line" href="/decisions/payoff"><span>Payoff plan in progress · ${e(money(balance))} of ${e(money(goal))} set aside · funding estimate ${e(estimate ?? 'pending')}</span> ${chip('estimate')} <span aria-hidden="true">→</span></a>`;
+}
+
+export function payoffPlan({ data, baseline, masterData }, token) {
+  const preview = data.environment !== 'live';
+  if (!data.financialProfile?.payoff) return layout('Payoff plan', section('No payoff plan yet',
+    '<p>Add the mortgage and payoff savings details in Inputs to see when the payoff could be funded.</p>' +
+    button('Open Inputs', '/inputs#cash-plans')), token, '/decisions/payoff', '', preview, '/decisions');
+  const { profile, principal, balance, savedTarget, goal, funded, plan, projection } = payoffFigures(data, masterData);
   const track = payoffTimeline(plan, projection.date);
   const { purchasePrice, originalPrincipal } = data.homePurchase ?? {};
   const purchaseEquity = purchasePrice > 0 && Number.isFinite(principal) ? purchasePrice - principal : null;
@@ -268,7 +288,7 @@ function payoffCockpit(data, baseline, masterData, token) {
   const principalReduction = originalPrincipal > 0 && Number.isFinite(principal) ? originalPrincipal - principal : null;
   const budget = baseline.position;
   const toggle = (name, title, detail) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}" checked></label>`;
-  return layout('Cockpit', `${confidenceLink(baseline, data)}
+  return layout('Payoff plan', `${confidenceLink(baseline, data)}
     <div class="cockpit-hero payoff-plan" data-payoff-plan data-payoff-start="${e(plan.start)}" data-payoff-target="${e(plan.target)}" data-payoff-remaining="${e(plan.remaining)}" data-payoff-transfer="${e(plan.salary)}" data-payoff-rentals="${e(plan.rentalAnnual)}" data-payoff-bonus="${e(plan.bonusAnnual)}">
       ${heroBackdrop}
       <div class="hero-in">
@@ -341,10 +361,10 @@ function payoffCockpit(data, baseline, masterData, token) {
       </div>
       <script type="module" src="/assets/payoff.mjs"></script>
     </div>
-    <details class="panel payoff-details"><summary>Financial plan and goals</summary>
+    <details class="panel payoff-details"><summary>Plan details</summary>
       ${recordedBudget(baseline.position)}
       ${ownerFinancialProfile(data)}
-    </details>`, token, '/', '', false);
+    </details>`, token, '/decisions/payoff', 'Mortgage funding estimate. Kept separate from durable financial independence.', preview, '/decisions');
 }
 
 export function masterDataPage(records, totals, token, saved = false) {
@@ -403,7 +423,6 @@ export function masterDataPage(records, totals, token, saved = false) {
 }
 
 export function cockpit({ data, baseline, alternatives = [], change, masterData }, token) {
-  if (data.financialProfile?.payoff) return payoffCockpit(data, baseline, masterData, token);
   const current = baseline.current;
   const traces = traceViews(data.asOf);
   const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });
@@ -458,16 +477,14 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
           ['Annual distributable cash-flow change', `<strong${best.result.annualDelta > 0 ? ' class="accent"' : ''}>${best.result.annualDelta > 0 ? '+' : ''}${e(money(best.result.annualDelta))}</strong>`],
           ['Household reserve floor', e(money(best.result.reserveFloor))]
         ], true)}`
-        : baseline.confidence.status === 'Ready'
+        : (baseline.confidence.status === 'Ready'
           ? '<h3>No costed decision moves the date sooner.</h3><p class="muted">Cost the incomplete decisions or adjust an alternative to compare again.</p>'
-          : `<h3>Decision timing needs a verified baseline.</h3>${data.mortgageSavings ? '<p class="muted">Your mortgage savings progress is available below.</p>' : ''}`}
+          : '<h3>Decision timing needs a verified baseline.</h3>') + payoffLine(data, masterData)}
       <div class="actions">${button('Compare decisions →', '/decisions', 'primary')}</div>
     </section>
   </div></div>
   <dialog class="trace-sheet" id="durability-note" aria-labelledby="durability-note-title"><div class="sheet-top"><h2 id="durability-note-title">How the durability test works</h2><form method="dialog"><button class="quiet">Close</button></form></div>${help}</dialog>
   <div class="dashboard-detail">
-    ${plannedSavings(data)}
-    ${ownerFinancialProfile(data)}
     ${baseline.forecasts.base ? `<section class="panel"><h2>Coverage over time</h2>${coverageChart(baseline.forecasts.base, baseline.scenarioDates.base)}
       ${button('View scenarios', '/forecast')}</section>` : durabilityHelp()}
     ${baseline.confidence.issues.length ? `<section class="panel attention"><h2>Needs attention</h2><ul>${baseline.confidence.issues.map(x => `<li><a href="${e(x.href)}">${e(x.label)}</a><small>${e(x.reason)}</small></li>`).join('')}</ul></section>`
@@ -821,7 +838,7 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
       ${result?.status === 'Costed' ? `<meter class="podium" min="0" max="${ranked.length || 1}" value="${rank < 0 ? 0 : ranked.length - rank}" aria-label="Relative rank"></meter>
         ${summary([['Annual cash-flow change', money(result.annualDelta)], ['Capital required', money(result.capital)], ['Property reserves', result.propertyReservesOK ? 'Funded' : 'Below target']])}`
         : `<p class="muted">Incomplete — not ranked. ${e(result?.reason || 'Enter the costs to compare this decision.')}</p>`}
-      ${button('Review comparison', '/decisions?type=' + type + '&edit=1')}</article>`;
+      <div class="actions">${type === 'payoff' ? button('Open payoff plan →', '/decisions/payoff') : ''}${button('Review comparison', '/decisions?type=' + type + '&edit=1')}</div></article>`;
   }).join('');
   const table = `<div class="decision-table table" tabindex="0"><table><thead><tr><th scope="col">Alternative</th><th scope="col">Baseline</th><th scope="col">Durable date effect</th><th scope="col">Annual cash-flow change</th><th scope="col">Capital required</th><th scope="col">Reserves</th></tr></thead><tbody>${types.map(([type, name]) => {
     const result = resultFor(type);
@@ -844,7 +861,6 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
       <p class="headline">${e(dateHeadline(baseline, data.asOf))}</p>${summary([
         ['Coverage today', Number.isFinite(baseline.current?.coverage) ? pct(baseline.current.coverage) : 'Investment inputs pending'],
         ['Household reserve floor', cashAmount(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
-      ${data.mortgageSavings ? `<div class="dashboard-detail">${plannedSavings(data)}</div>` : ''}
       ${cashFlowWhatIf ? `<div class="stack">${cashFlowWhatIf}</div>` : ''}
       ${!best ? baseline.confidence.status === 'Ready'
         ? '<p class="callout">No costed decision moves the date sooner. Cost the incomplete decisions or adjust an alternative to compare again.</p>'

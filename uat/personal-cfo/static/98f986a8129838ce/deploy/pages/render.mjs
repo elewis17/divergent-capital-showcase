@@ -4,7 +4,7 @@ import { decisionTypes, evaluate, scenarios } from '../../src/engine.mjs';
 import { masterDataTotals } from '../../src/master-data.mjs';
 import {
   cockpit, confidenceScreen, decisionEffects, decisions, forecast, inputs, layout,
-  masterDataPage, moneyFlow, ownerDirectory, reviewStates
+  masterDataPage, moneyFlow, ownerDirectory, payoffPlan, reviewStates
 } from '../../src/views.mjs';
 
 function forecastPage({ route, params, stub, data, notice, token }) {
@@ -26,6 +26,7 @@ function forecastPage({ route, params, stub, data, notice, token }) {
     case '/forecast': return forecast(result, token);
     case '/money-flow': return moneyFlow(result, token);
     case '/decisions': return decisions(result, token, notice);
+    case '/decisions/payoff': return payoffPlan({ ...result, masterData: stub.masterData() }, token);
     case '/inputs': return inputs(data, token, notice, null, evaluated.baseline);
     case '/confidence': return confidenceScreen(result, token);
   }
