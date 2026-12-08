@@ -127,12 +127,15 @@ export function dates(result, asOf) {
   ];
 }
 
+// The headline's color comes from its status, never from the element (CF-5, DS-V1):
+// a forecast date is accent, needs verification is amber, not yet credible is danger, no date is plain text.
 function dateHeadline(state, asOf) {
-  if (state.durable != null) return date(asOf, state.durable);
-  if (state.confidence?.status === 'Needs verification') return 'Date needs verification';
-  if (state.confidence?.status === 'Not yet credible') return 'Not yet credible';
-  return 'No durable date in this forecast';
+  if (state.durable != null) return { text: date(asOf, state.durable), status: 'forecast' };
+  if (state.confidence?.status === 'Needs verification') return { text: 'Date needs verification', status: 'attention' };
+  if (state.confidence?.status === 'Not yet credible') return { text: 'Not yet credible', status: 'danger' };
+  return { text: 'No durable date in this forecast', status: 'none' };
 }
+const statusHeadline = (headline, extra = '') => `<p class="headline" data-status="${headline.status}"${extra}>${e(headline.text)}</p>`;
 function milestone(state, asOf, qualified) {
   if (state.first == null) return '';
   const label = qualified ? 'First 100% crossing' : 'Unverified milestone';
@@ -455,14 +458,14 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
     <section class="hero-section" id="durable-date">${question(2, 'When can investments durably support my family?')}
       <div id="baseline-timeline">
         <p class="date-context">Durable independence · forecast · Conservative scenario</p>
-        <p class="headline">${e(dateHeadline(baseline, data.asOf))}</p>
+        ${statusHeadline(dateHeadline(baseline, data.asOf))}
         ${baseline.durable == null ? '' : dateTimeline(baseline, data.asOf, data.horizon)}
         <p class="date-note">${baseline.durable == null ? '' : chip('forecast') + ' '} ${e(dateCopy)}</p>
         ${milestone(baseline, data.asOf, baseline.confidence.status === 'Ready')}
       </div>
       ${best ? `<div id="alternative-timeline" hidden>
         <p class="date-context">Durable independence date · ${e(timing)} preview</p>
-        <p class="headline">${e(date(data.asOf, best.result.alternative.durable))}</p>
+        <p class="headline" data-status="forecast">${e(date(data.asOf, best.result.alternative.durable))}</p>
         ${dateTimeline(best.result.alternative, data.asOf, data.horizon, true)}
         <p class="date-note">${chip('forecast')} ${e(comparisonState(baseline, best.result))} in the conservative scenario</p>
         ${milestone(best.result.alternative, data.asOf, true)}
@@ -530,11 +533,11 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
   const datesCard = `<div class="forecast-dates">
     <div class="forecast-date">
       <p class="date-context">Durable independence date ${state.durable != null ? chip('forecast') : ''}</p>
-      <p class="headline">${e(dateHeadline(state, data.asOf))}</p>
+      ${statusHeadline(dateHeadline(state, data.asOf))}
     </div>
     <div class="forecast-date forecast-crossing">
       <p class="date-context">First crossing · Milestone only</p>
-      <p class="headline">${state.first != null ? e(date(data.asOf, state.first)) : rows ? 'Not reached' : 'Pending inputs'}</p>
+      ${statusHeadline(state.first != null ? { text: date(data.asOf, state.first), status: 'milestone' } : rows ? { text: 'Not reached', status: 'none' } : { text: 'Pending inputs', status: 'attention' })}
     </div>
   </div>`;
   return layout('Forecast', `${changeBanner(change)}${confidenceLink(baseline, data)}
@@ -845,7 +848,7 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
   const table = `<div class="decision-table table" tabindex="0"><table><thead><tr><th scope="col">Alternative</th><th scope="col">Baseline</th><th scope="col">Durable date effect</th><th scope="col">Annual cash-flow change</th><th scope="col">Capital required</th><th scope="col">Reserves</th></tr></thead><tbody>${types.map(([type, name]) => {
     const result = resultFor(type);
     return `<tr><th scope="row"><a href="/decisions?type=${type}&amp;edit=1">${e(name)}</a>${best?.type === type ? '<span class="rank-badge">Best costed decision</span>' : ''}</th>
-      <td>${e(dateHeadline(baseline, data.asOf))}</td><td>${e(comparisonState(baseline, result))}</td><td>${Number.isFinite(result?.annualDelta) ? e(money(result.annualDelta)) : 'Cash-flow estimate needed'}</td><td>${Number.isFinite(result?.capital) ? e(money(result.capital)) : 'Cost estimate needed'}</td><td>${result?.status === 'Costed' ? result.propertyReservesOK ? 'Funded' : 'Below target' : 'Reserve check pending'}</td></tr>`;
+      <td>${e(dateHeadline(baseline, data.asOf).text)}</td><td>${e(comparisonState(baseline, result))}</td><td>${Number.isFinite(result?.annualDelta) ? e(money(result.annualDelta)) : 'Cash-flow estimate needed'}</td><td>${Number.isFinite(result?.capital) ? e(money(result.capital)) : 'Cost estimate needed'}</td><td>${result?.status === 'Costed' ? result.propertyReservesOK ? 'Funded' : 'Below target' : 'Reserve check pending'}</td></tr>`;
   }).join('')}</tbody></table></div>`;
   const banner = changeBanner(change) || (notice ? `<p class="notice" role="status">${e(notice)}</p>` : '');
   if (!edit) {
@@ -860,7 +863,7 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
       <p><strong>Monthly change:</strong> <output data-monthly-change>$0.00</output> · <strong>Annualized change:</strong> <output data-annual-change>$0.00</output></p>
     </div>`) : '';
     return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>
-      <p class="headline">${e(dateHeadline(baseline, data.asOf))}</p>${summary([
+      ${statusHeadline(dateHeadline(baseline, data.asOf))}${summary([
         ['Coverage today', Number.isFinite(baseline.current?.coverage) ? pct(baseline.current.coverage) : 'Investment inputs pending'],
         ['Household reserve floor', cashAmount(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
       ${cashFlowWhatIf ? `<div class="stack">${cashFlowWhatIf}</div>` : ''}

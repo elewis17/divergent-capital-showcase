@@ -13,6 +13,7 @@
   --accent-dim: rgb(61 220 151 / .12);
   --gold: #c9a86a;
   --warning: #e5b567;
+  --attention: #e5b567; /* amber for needs-action states; becomes --dc-attention when the design contract lands */
   --danger: #e07a6b;
   --info: #7ab8e6;
   --radius: 20px;
@@ -114,6 +115,9 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .date-context { font-weight: 700; }
 .date-note { margin-top: 8px; }
 .headline { margin-top: 5px; color: var(--accent); font-size: clamp(2rem, 5vw, 2.85rem); font-weight: 800; letter-spacing: -.035em; line-height: 1.06; overflow-wrap: anywhere; text-shadow: 0 0 18px rgb(61 220 151 / .16); }
+.headline[data-status="attention"] { color: var(--attention); text-shadow: none; }
+.headline[data-status="danger"] { color: var(--danger); text-shadow: none; }
+.headline[data-status="none"] { color: var(--text); text-shadow: none; }
 .lever { display: block; width: 100%; padding: 14px 16px; border: 1px solid var(--border-raised); border-radius: 16px; background: var(--raised); text-align: start; }
 .lever:hover, .lever[aria-pressed="true"] { border-color: var(--accent); }
 .lever[aria-pressed="true"] { background: var(--accent-dim); }
@@ -172,6 +176,8 @@ dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
 .forecast-date .headline { font-size: clamp(1.15rem, 3vw, 1.55rem); }
 .forecast-crossing { border-color: rgb(201 168 106 / .35); background: rgb(201 168 106 / .1); }
 .forecast-crossing .date-context, .forecast-crossing .headline { color: var(--gold); text-shadow: none; }
+.forecast-crossing .headline[data-status="attention"] { color: var(--attention); }
+.forecast-crossing .headline[data-status="none"] { color: var(--text); }
 .forecast-panel .threshold { stroke: var(--gold); }
 .month-detail, .section-lead, .sheet-top, .property-link { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 6px; }
 .month-detail { border-bottom: 1px solid var(--border); }
