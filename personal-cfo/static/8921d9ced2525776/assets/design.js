@@ -1,7 +1,7 @@
 if (document.querySelector('.input-disclosure')) {
   const openLinkedInput = () => {
     const target = document.getElementById(location.hash.slice(1));
-    if (target?.matches('.input-disclosure')) target.open = true;
+    if (target?.matches('.input-disclosure, .spending-row')) target.open = true;
   };
   window.addEventListener('hashchange', openLinkedInput);
   openLinkedInput();
@@ -9,7 +9,9 @@ if (document.querySelector('.input-disclosure')) {
 
 const cashflowWhatIf = document.querySelector('[data-cashflow-what-if]');
 if (cashflowWhatIf) {
-  const currency = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' });
+  // Same rule as src/format.mjs (DS-F1): whole dollars, true minus sign. Display only.
+  const dollars = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', maximumFractionDigits: 0 });
+  const currency = { format: value => (value < 0 && dollars.format(-value) !== '$0' ? '\u2212' : '') + dollars.format(Math.abs(value)) };
   const monthly = cashflowWhatIf.querySelector('[data-monthly-change]');
   const annual = cashflowWhatIf.querySelector('[data-annual-change]');
   cashflowWhatIf.addEventListener('input', () => {

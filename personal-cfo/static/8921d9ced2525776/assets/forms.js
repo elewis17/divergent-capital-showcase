@@ -108,7 +108,7 @@ export function bindJsonForms(root, { sendJson = postJson, home = '/' } = {}) {
         kind.value = action.dataset.review === 'confirm' && classification.value !== 'escrow-duplicate' ? 'actual' : 'estimate';
         const confirm = row.querySelector('[name$=".evidence.reconfirm"]');
         if (confirm) confirm.checked = kind.value === 'actual';
-        show(kind.value === 'actual' ? 'Ready to save as verified actual.' : 'Ready to save as an estimate.');
+        show(kind.value === 'actual' ? 'Ready to save as owner-confirmed.' : 'Ready to save as an estimate.');
       }
     });
 
