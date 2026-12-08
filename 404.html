@@ -2,10 +2,8 @@
 <html lang="en">
   <head>
 <script>
-if (/^\/dealstack\/(?:demo\/)?decisions\/[0-9a-f-]{36}\/memo\/?$/i.test(location.pathname)) {
-  const route = location.pathname + location.search + location.hash;
-  location.replace('/dealstack/?pages-route=' + encodeURIComponent(route));
-}
+const memo = location.pathname.match(/^(\/(?:uat\/)?dealstack\/)(?:demo\/)?decisions\/[0-9a-f-]{36}\/memo\/?$/i);
+if (memo) location.replace(memo[1] + '?pages-route=' + encodeURIComponent(location.pathname + location.search + location.hash));
 </script>
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
