@@ -47,11 +47,6 @@ var COMMANDS=["open","apps","atlas","replay","arrive","network","clear","help"];
 function isCommandStart(query){var q=String(query||"").trim().toLowerCase();return!!q&&COMMANDS.some(function(c){return c.indexOf(q)===0||q===c})}
 var idx=document.getElementById("index");
 ORDER.forEach(function(k,index){var a=APPS[k],b=document.createElement(a.direct?"a":"button");a.n=String(index+1).padStart(2,"0");b.className="irow";b.dataset.open=k;if(a.direct)b.href=a.url;b.innerHTML='<span class="no">'+a.n+'</span><span class="nm">'+a.name+'</span><span class="mt">'+a.kind+'</span><span class="st">'+a.status+'</span><span class="arr">→</span>';b.addEventListener("pointermove",function(e){var r=b.getBoundingClientRect();b.style.setProperty("--mx",((e.clientX-r.left)/r.width*100)+"%")});idx.appendChild(b)});
-/* phone atlas: same destinations and order as ORDER; future spaces are shown but not tappable */
-var agrid=document.createElement("div");agrid.className="agrid";atlas.appendChild(agrid);
-ORDER.forEach(function(k){var a=APPS[k],off=!a.url,t=document.createElement(a.direct&&!off?"a":"button");t.className="atile"+(off?" off":"");
- if(off){t.type="button";t.setAttribute("aria-disabled","true");t.setAttribute("aria-label",a.name+", coming later")}else if(a.direct){t.href=a.url;t.dataset.open=k}else{t.type="button";t.dataset.open=k}
- [["no",a.n],["nm",a.name],["st",off?"Coming later":a.status]].forEach(function(p){var s=document.createElement("span");s.className=p[0];s.textContent=p[1];t.appendChild(s)});agrid.appendChild(t)});
 /* desktop atlas: labels, links, aria-labels, status and keys come from APPS/ORDER; only positions are hand-placed */
 var ATLAS_POS={capital:{x:500,y:66},engineering:{x:822,y:110,ring:1.3},finance:{x:500,y:452,ring:2.1,accent:"#e0a83e"},lease:{x:180,y:110,ring:0},knowledge:{x:180,y:412},future:{x:822,y:412}};
 (function(){var NS="http://www.w3.org/2000/svg",links=document.getElementById("alinks"),nodes=document.getElementById("anodes"),words=["no","one","two","three","four","five","six","seven","eight","nine"];
