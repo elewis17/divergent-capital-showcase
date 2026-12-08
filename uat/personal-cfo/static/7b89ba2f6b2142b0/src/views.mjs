@@ -1,5 +1,6 @@
 import { assumptions, countedSpending, loans, monthLabel, money as formatMoney, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
 import { payoffMonthLabel, payoffProjection, payoffTimeline } from '../assets/payoff.mjs';
+import { alfredHome } from './environment.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
@@ -37,7 +38,8 @@ const icons = {
   inputs: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
-export const directoryHomeLink = '<a class="quiet directory-home" href="https://divergentcapitalllc.com/alfred/" aria-label="Home to the Alfred directory">Home</a>';
+export const homeLink = href => `<a class="quiet directory-home" href="${href}" aria-label="Home to the Alfred directory">Home</a>`;
+export const directoryHomeLink = homeLink(alfredHome);
 // `current` is this screen's route; `parent` is the tab it belongs to when it's a child screen.
 export function layout(title, body, token, current = '/', subtitle = '', preview = true, parent = null) {
   const tab = parent ?? current;
@@ -57,8 +59,8 @@ export function layout(title, body, token, current = '/', subtitle = '', preview
   <body class="${token ? 'authenticated' : 'locked'}"><a class="skip" href="#main">Skip to content</a><div class="shell">
     ${token ? `<aside class="desktop-sidebar">${sideNav}</aside>` : ''}
     <main id="main" tabindex="-1">
-    <div class="app-header">${token ? `<a class="brand" href="/">${brand}</a>` : `<span class="brand">${brand}</span>`}
-      <div class="app-header-actions">${directoryHomeLink}${token ? `<form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form>` : ''}</div>
+    <div class="app-header"><div class="app-header-lead">${directoryHomeLink}${token ? `<a class="brand" href="/">${brand}</a>` : `<span class="brand">${brand}</span>`}</div>
+      ${token ? `<div class="app-header-actions"><form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form></div>` : ''}
     </div>
     <header class="screen-head">${back}<div><h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div></header>${body}</main>${token ? bottomNav : ''}
   </div></body></html>`;

@@ -4,7 +4,7 @@
 // sends the access token; there are no cookies, so there's nothing for CSRF to abuse.
 //
 // Usage from the page shell:
-//   const auth = createAuth({ supabaseUrl, anonKey, prefix: 'uat_cfo_', base: '/uat/personal-cfo/' });
+//   const auth = createAuth({ supabaseUrl, anonKey, prefix: 'uat_cfo_', base });
 //   if (location.pathname.endsWith('/auth/callback/')) await auth.finishSignIn(location.href);
 //   const state = await auth.access();   // { status: 'signed-out' | 'not-authorized' | 'ok', session, householdId }
 

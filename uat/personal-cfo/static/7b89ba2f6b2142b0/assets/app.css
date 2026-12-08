@@ -42,6 +42,7 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .screen-head p { max-width: 66ch; margin-top: 6px; color: var(--muted); }
 .app-header { display: flex; align-items: center; justify-content: space-between; flex-wrap: wrap; gap: 8px; padding-block: 14px 10px; border-bottom: 1px solid var(--border); }
 .app-header-actions { display: flex; gap: 8px; align-items: center; }
+.app-header-lead { display: flex; align-items: center; gap: 10px; min-width: 0; }
 .app-header .quiet { border-radius: 999px; }
 .directory-home.quiet { color: var(--text); font-weight: 650; }
 .preview-label { display: block; color: var(--muted); font-size: .72rem; }
