@@ -5,8 +5,13 @@ import "./divergent.css";
 
 const email = "admin@divergentcapitalllc.com";
 
+// "/" in production, "/uat/company/" in the UAT build.
+const base = import.meta.env.BASE_URL;
+// Alfred lives next to the company site: "/alfred/" in production, "/uat/alfred/" in UAT.
+const alfredHref = base.replace(/[^/]+\/$/, "") + "alfred/";
+
 function Wordmark() {
-  return <a href="/" className="dc-wordmark" aria-label="Divergent Capital home">
+  return <a href={base} className="dc-wordmark" aria-label="Divergent Capital home">
     <span>Divergent<span className="dc-wordmark-cut">.</span></span>
     <span>Capital</span>
   </a>;
@@ -49,7 +54,7 @@ export default function Index() {
             <a className="dc-inline" href="#work">Explore our ventures <ArrowDown aria-hidden="true" /></a>
           </div>
           <div className="dc-hero-image">
-            <img src="/stone-study.webp" alt="" fetchPriority="high" width="1400" height="1000" />
+            <img src={`${base}stone-study.webp`} alt="" fetchPriority="high" width="1400" height="1000" />
           </div>
         </section>
 
@@ -80,7 +85,7 @@ export default function Index() {
                 <p className="dc-label">Engineering showcase</p>
                 <h2>Alfred<span>.</span></h2>
                 <p>Explore the projects and applications behind Divergent Capital in our project directory.</p>
-                <a className="dc-inline" href="/alfred">Enter Alfred <ArrowUpRight aria-hidden="true" /></a>
+                <a className="dc-inline" href={alfredHref}>Enter Alfred <ArrowUpRight aria-hidden="true" /></a>
               </div>
               <div className="dc-alfred-art" aria-hidden="true">
                 <div className="dc-orbit dc-orbit-outer" />
