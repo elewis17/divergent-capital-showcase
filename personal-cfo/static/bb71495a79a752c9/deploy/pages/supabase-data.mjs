@@ -7,7 +7,8 @@
 // - A prepared import is claimed once, only into an empty record.
 // - Master Data edits never touch the forecast inputs.
 // - Without a DealStack connection, rentals show as unavailable (or the last snapshot for the
-//   same month, marked stale). Same as production today.
+//   same month, marked stale).
+import { readDealStack } from '../../src/dealstack.mjs';
 import { decisionTypes, evaluate } from '../../src/engine.mjs';
 import { applyMasterDataEdit } from '../../src/master-data.mjs';
 import { compareChanges, inputData } from '../../src/owner-data.mjs';
@@ -16,7 +17,7 @@ import { decisionSet, normalizeDecision, normalizeInputs } from '../../src/recor
 export const staleMessage = 'This record changed somewhere else. Reload before saving.';
 const unavailable = { properties: [], rentalStatus: 'unavailable', rentalIssue: 'The live DealStack connection requires setup.' };
 
-export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, householdId, live, propertyOwnerId, sample = {},
+export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, householdId, live, ownerId, propertyOwnerId, sample = {},
   fixtures = {}, draft = null, request = (...args) => fetch(...args) }) {
   if (!/^(uat_)?cfo_$/.test(prefix)) throw new Error('Unknown table prefix.');
   const table = name => new URL(`/rest/v1/${prefix}${name}`, supabaseUrl);
@@ -73,6 +74,7 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
   let record = null;
   let master = null;
   let homePurchase;
+  let rentalSnapshot;
   // Private forecast overlay (#21), read-only. Older databases may not have the table yet.
   let activeDraft = draft;
 
@@ -86,9 +88,11 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
   const snapshot = () => {
     if (!live) return fixtures.rental ?? unavailable;
     const { inputs, lastSnapshot } = saved();
+    const fetched = rentalSnapshot && rentalSnapshot.asOf === inputs.asOf ? rentalSnapshot.result : null;
+    if (fetched && fetched.rentalStatus !== 'unavailable') return fetched;
     return lastSnapshot && lastSnapshot.asOf === inputs.asOf && lastSnapshot.snapshot?.properties
       ? { ...unavailable, rentalStatus: 'stale', lastRentalSnapshot: lastSnapshot.snapshot.snapshotAsOf, properties: lastSnapshot.snapshot.properties }
-      : unavailable;
+      : fetched ?? unavailable;
   };
   const data = review => review && fixtures.reviewData ? fixtures.reviewData(review)
     : { ...inputData(saved().inputs, snapshot(), live, activeDraft, sample), homePurchase };
@@ -112,6 +116,15 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
           }
         }
       }
+      const inputs = saved().inputs;
+      rentalSnapshot = live && ownerId ? {
+        asOf: inputs.asOf,
+        result: await readDealStack({
+          dealStackUrl: supabaseUrl, dealStackKey: anonKey,
+          dealStackWebOrigin: 'https://divergentcapitalllc.com', dealStackBasePath: '/dealstack/',
+          dealStackMaxAgeDays: inputs.maxAgeDays ?? activeDraft?.settings?.maxAgeDays,
+        }, { id: ownerId, accessToken }, inputs.asOf, request),
+      } : undefined;
       return this;
     },
 

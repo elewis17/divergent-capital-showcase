@@ -50,6 +50,7 @@ if (!auth) {
     try {
       stub = await createSupabaseData({ supabaseUrl: config.supabaseUrl, anonKey: config.anonKey, prefix: config.prefix,
         accessToken: access.session.accessToken, householdId: access.householdId, live: config.live,
+        ownerId: access.session.userId,
         propertyOwnerId: route === '/decisions/payoff' ? access.session.userId : undefined,
         sample: config.live ? {} : fictionalInputs,
         fixtures: config.live ? {} : { rental: { properties: fictionalInputs.properties, rentalStatus: fictionalInputs.rentalStatus }, demoDecisions, reviewData, masterData: fictionalMasterData }
