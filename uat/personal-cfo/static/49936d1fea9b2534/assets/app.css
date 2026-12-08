@@ -148,8 +148,8 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .chip.estimate { color: var(--info); border-color: rgb(122 184 230 / .4); background: rgb(122 184 230 / .1); }
 .chip.assumption { color: var(--warning); border-color: rgb(229 181 103 / .4); background: rgb(229 181 103 / .1); }
 .summary, dl { display: grid; gap: 0; }
-dl > div { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, auto); align-items: center; gap: 8px; padding-block: 6px; border-bottom: 1px solid var(--border); }
-dt { color: var(--muted); font-size: .86rem; overflow-wrap: anywhere; }
+dl > div { display: grid; grid-template-columns: minmax(min(8.5rem, 45%), 1fr) minmax(0, max-content); align-items: center; gap: 8px; padding-block: 6px; border-bottom: 1px solid var(--border); }
+dt { color: var(--muted); font-size: .86rem; overflow-wrap: break-word; }
 dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
 .trace-control { min-height: 44px; border: 0; background: transparent; text-align: end; color: var(--text); padding: 3px; }
 .trace-control:hover strong { color: var(--accent); }
