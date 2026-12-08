@@ -74,6 +74,7 @@ h1{font-family:var(--disp);font-weight:400;font-size:clamp(52px,9vw,96px);line-h
 .irow:before{content:"";position:absolute;inset:0;background:radial-gradient(420px circle at var(--mx) 50%,rgba(61,220,151,.09),transparent 65%);opacity:0;transition:.3s;pointer-events:none}.irow:hover:before{opacity:1}.irow:hover .nm{color:#fff}.irow:hover .arr{transform:translateX(4px);color:var(--em)}
 .irow .no{font-family:var(--mono);font-size:11px;color:var(--em);letter-spacing:.15em}.irow .nm{font-family:var(--disp);font-size:clamp(21px,3.4vw,28px);transition:.2s}.irow .mt{font-family:var(--mono);font-size:13px;color:var(--dim);white-space:nowrap}.irow .mt b{color:var(--ink);font-weight:500}.irow .mt .a{color:var(--amber)}.irow .mt .g{color:var(--em)}
 .irow .st{font-family:var(--mono);font-size:10.5px;letter-spacing:.14em;text-transform:uppercase;color:var(--faint);white-space:nowrap}.irow .arr{font-size:20px;color:var(--faint);transition:.25s}
+.irow[hidden]{display:none}.iempty{display:flex;flex-wrap:wrap;align-items:center;gap:12px 18px;padding:20px 8px;border-bottom:1px solid var(--line2);font-family:var(--mono);font-size:13px;color:var(--dim)}.iempty[hidden]{display:none}.iempty p{margin:0}.iempty .btn,.pempty .btn{min-height:44px}.pempty{display:flex;flex-direction:column;align-items:center;gap:10px;padding:14px}.pempty .note{margin:0}
 @media(max-width:640px){.irow{grid-template-columns:36px 1fr 24px}.irow .mt{grid-column:2}.irow .st{display:none}}
 /* log — proof, not prose */
 .log{border:1px solid var(--line);background:var(--panel);padding:14px 18px;font-family:var(--mono);font-size:12.5px;line-height:2;color:var(--dim)}.log .t{color:var(--faint);margin-right:12px}.log .ok{color:var(--em)}.log b{color:var(--ink);font-weight:500}
@@ -211,6 +212,7 @@ footer{margin-top:26px;font-family:var(--mono);font-size:10.5px;letter-spacing:.
 
   <p class="label"><span>02</span> Index</p>
   <div class="rows" id="index"></div>
+  <div class="iempty" id="index-empty" role="status" hidden><p>No destination matches that search.</p><button class="btn" type="button" id="index-clear">Clear search</button></div>
 
   <footer><span>Alfred</span><span>Project directory</span></footer>
 </div>
@@ -230,5 +232,5 @@ footer{margin-top:26px;font-family:var(--mono);font-size:10.5px;letter-spacing:.
 
 <div id="pal" role="dialog" aria-modal="true" aria-label="Commands"><div class="pbox"><input id="pin" autocomplete="off" spellcheck="false" placeholder="Command…" aria-label="Search commands"/><div class="plist" id="plist"></div><div class="pfoot"><span>↑↓</span><span>↵ run</span><span>esc</span></div></div></div>
 
-<script src="./cockpit.js?v=alfred-env-10" defer></script>
+<script src="./cockpit.js?v=alfred-search-11" defer></script>
 </body></html>
