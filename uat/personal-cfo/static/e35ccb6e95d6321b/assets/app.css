@@ -188,6 +188,8 @@ dd { margin: 0; text-align: end; overflow-wrap: anywhere; }
 .attention li, .review-list li, .evidence li { padding-block: 9px; border-bottom: 1px solid var(--border); }
 .attention li small, .spending-row small { display: block; color: var(--muted); }
 .review-queue { margin-bottom: 14px; }
+.quick-what-if { margin-top: 14px; }
+.hypothetical-label { color: var(--muted); font-size: .82rem; font-weight: 700; letter-spacing: .02em; }
 .review-queue li > a { display: inline-flex; align-items: center; min-height: 44px; }
 .waterfall-row { display: grid; grid-template-columns: minmax(0,1fr) auto; align-items: center; gap: 10px; border-bottom: 1px solid var(--border); padding-block: 6px; }
 .waterfall-row > div { min-width: 0; }

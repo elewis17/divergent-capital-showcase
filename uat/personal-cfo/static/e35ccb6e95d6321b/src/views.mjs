@@ -855,7 +855,9 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
   const best = ranked.find(item => baseline.durable != null && item.result.alternative.durable < baseline.durable);
   const d = savedDecision;
   const resultFor = type => alternatives.find(item => item.type === type)?.result;
-  const cards = types.map(([type, name]) => {
+  // CF-6: ranked decisions first, best on top, then the ones that still need costs, in their usual order.
+  const order = ([type]) => { const rank = ranked.findIndex(item => item.type === type); return rank < 0 ? ranked.length : rank; };
+  const cards = [...types].sort((a, b) => order(a) - order(b)).map(([type, name]) => {
     const result = resultFor(type);
     const status = comparisonState(baseline, result);
     const rank = ranked.findIndex(item => item.type === type);
@@ -873,8 +875,11 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
   }).join('')}</tbody></table></div>`;
   const banner = changeBanner(change) || (notice ? `<p class="notice" role="status">${e(notice)}</p>` : '');
   if (!edit) {
-    const cashFlowWhatIf = data.financialProfile ? section('Monthly cash-flow what-if', `<div data-cashflow-what-if>
-      <p class="muted">Enter changes to compare a scenario. Use after-tax amounts. Business income belongs in this comparison and stays out of the baseline.</p>
+    // FD-5 A: kept, collapsed and clearly hypothetical. It's client-side arithmetic that never feeds the engine.
+    const cashFlowWhatIf = data.financialProfile ? `<details class="panel quick-what-if" id="quick-what-if"><summary>Quick what-if</summary><div data-cashflow-what-if class="stack">
+      <p class="hypothetical-label">Hypothetical · not part of your forecast</p>
+      <p>This adds up the changes you enter. It doesn't move your FI date.</p>
+      <p class="muted">Use after-tax amounts. Business income belongs here and stays out of the baseline.</p>
       ${grid(field('employment', 'Change in monthly take-home pay', null) +
         field('retirement', 'Additional monthly retirement or investment contribution', null) +
         field('investment', 'Change in monthly cash income from securities', null) +
@@ -882,19 +887,19 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
         field('business', 'Estimated monthly business cash after costs and taxes', null) +
         field('expenses', 'Change in monthly household expenses', null))}
       <p><strong>Monthly change:</strong> <output data-monthly-change>$0</output> · <strong>Annualized change:</strong> <output data-annual-change>$0</output></p>
-    </div>`) : '';
+    </div></details>` : '';
     return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>
       ${statusHeadline(dateHeadline(baseline, data.asOf))}${summary([
         ['Coverage today', Number.isFinite(baseline.current?.coverage) ? pct(baseline.current.coverage) : 'Investment inputs pending'],
         ['Household reserve floor', money(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
-      ${cashFlowWhatIf ? `<div class="stack">${cashFlowWhatIf}</div>` : ''}
       ${!best ? baseline.confidence.status === 'Ready'
         ? '<p class="callout">No costed decision moves the date sooner. Cost the incomplete decisions or adjust an alternative to compare again.</p>'
         : '<p class="callout">To compare changes to your independence date, complete the baseline inputs in Data confidence.</p>' : ''}
+      <div class="decision-grid" id="comparisons">${cards}</div>
       <div class="actions">${button('Add rental manually', '/decisions?type=acquire&edit=1', 'primary')}
         ${button('Start from DealStack underwriting', 'https://divergentcapitalllc.com/dealstack/underwrite')}`
         + '</div><p class="muted">Underwriting stays in DealStack. Live prefill requires the owner connection.</p>'
-        + `<div class="decision-grid" id="comparisons">${cards}</div><details class="panel comparison-details"><summary>View comparison table</summary>${table}</details>`, token, '/decisions', 'Baseline vs. alternatives. Only fully costed decisions are ranked.', data.environment !== 'live');
+        + `<details class="panel comparison-details"><summary>Compare in a table</summary>${table}</details>${cashFlowWhatIf}`, token, '/decisions', 'Baseline vs. alternatives. Only fully costed decisions are ranked.', data.environment !== 'live');
   }
   const type = d.type || 'acquire';
   const typeName = Object.fromEntries(types)[type];
