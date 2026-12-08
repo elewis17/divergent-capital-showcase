@@ -1,7 +1,7 @@
 if (document.querySelector('.input-disclosure')) {
   const openLinkedInput = () => {
     const target = document.getElementById(location.hash.slice(1));
-    if (target?.matches('.input-disclosure')) target.open = true;
+    if (target?.matches('.input-disclosure, .spending-row')) target.open = true;
   };
   window.addEventListener('hashchange', openLinkedInput);
   openLinkedInput();

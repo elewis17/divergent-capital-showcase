@@ -689,11 +689,11 @@ const eventTypes = [['obligation', 'One-time committed obligation'], ['spending'
 function inputSection(id, title, content) {
   return `<section class="panel" id="${id}"><h2>${e(title)}</h2>${content}</section>`;
 }
-function spendingRow(prefix, row) {
+function spendingRow(prefix, row, id = '') {
   const source = row.evidence || {};
   const isMortgage = /mortgage/i.test(row.name ?? '');
   const isMisc = /^(misc|miscellaneous)$/i.test(row.name ?? '');
-  return `<details class="entry spending-row"${row.name ? '' : ' open'}><summary>
+  return `<details class="entry spending-row"${id ? ` id="${e(id)}"` : ''}${row.name ? '' : ' open'}><summary>
     <span><strong>${e(row.name || 'New category')}</strong><small>${e(source.source || 'Source not recorded')}${source.asOf ? ' · ' + e(source.asOf) : ''}</small></span>
     <span><strong>${e(money(row.amount))}</strong> ${chip(source.kind)}</span></summary>
     <div class="entry-body">
@@ -730,8 +730,22 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
   const status = [groups.included.filter(r => r.evidence?.kind === 'actual').length, groups.included.filter(r => r.evidence?.kind === 'estimate').length];
   const misc = groups.included.find(row => /^misc/i.test(row.name));
   let index = 0;
+  const reviewId = row => 'review-spending-' + groups.pending.indexOf(row);
   const group = (title, list) => list.length
-    ? `<h3>${e(title)}</h3>${list.map(row => spendingRow('spending.' + index++, row)).join('')}` : '';
+    ? `<h3>${e(title)}</h3>${list.map(row => spendingRow('spending.' + index++, row, list === groups.pending ? reviewId(row) : '')).join('')}` : '';
+  // CF-8: what needs attention comes first. Pending spending rows, then the forecast's own confidence
+  // issues (which already include a stale DealStack snapshot); each item links to where it's fixed.
+  const confidenceIssues = baseline?.confidence?.issues ?? [];
+  const reviewItems = [
+    ...groups.pending.map(row => ({ label: row.name || 'New category', reason: 'Imported spending row to include or exclude', href: '#' + reviewId(row) })),
+    ...confidenceIssues.map(issue => ({ label: issue.label, reason: issue.reason, href: issue.href })),
+    ...(data.rentalStatus === 'stale' && !confidenceIssues.some(issue => issue.href === '/inputs#dealstack')
+      ? [{ label: 'DealStack rental snapshot', reason: data.rentalIssue || 'Stale snapshot needs verification.', href: '#dealstack' }] : [])
+  ];
+  const reviewQueue = reviewItems.length
+    ? `<section class="panel attention review-queue" id="needs-review" aria-labelledby="needs-review-title"><h2 id="needs-review-title">Needs review (${reviewItems.length})</h2>
+      <ul>${reviewItems.map(item => `<li><a href="${e(item.href)}">${e(item.label)}</a><small>${e(item.reason)}</small></li>`).join('')}</ul></section>`
+    : `<section class="panel review-queue" id="needs-review"><h2>Nothing needs review.</h2><p class="muted">Imported spending to sort, stale snapshots and unconfirmed inputs show up here.</p></section>`;
   const accounts = list('accounts', data.accounts ?? [], (p, r) => editable(`<input type="hidden" name="${p}.id" value="${e(r.id)}">` + grid(
       field(p + '.name', 'Account name', r.name, 'text') + field(p + '.balance', 'Balance', r.balance) +
       select(p + '.mode', 'Cash-flow model', r.mode, [['distribution', 'Distributable income'], ['draw', 'Total-return draw']]) +
@@ -762,6 +776,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     <summary>${e(title)}</summary><div class="stack">${content}</div>
   </details>`;
   return layout('Inputs', `${changeBanner(change)}${notice && !change ? `<p class="notice" role="status">${e(notice)}</p>` : ''}
+  ${reviewQueue}
   <nav class="segments input-navigation" aria-label="Input shortcuts"><a href="#spending">Spending review</a><a href="#income">Income</a><a href="#cash-plans">Savings</a><a href="/master-data">Master Data</a></nav>
   <form class="stack" data-json action="/inputs" method="post">${csrf(token)}
   ${inputGroup('spending', 'Household spending', `<div class="section-lead"><strong>${total == null ? 'Spending total pending' : e(money(total)) + ' / mo'}</strong><span class="muted">${status[0]} verified · ${status[1]} estimates</span></div>
