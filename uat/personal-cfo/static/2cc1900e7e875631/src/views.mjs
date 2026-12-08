@@ -382,8 +382,8 @@ export function masterDataPage(records, totals, token, saved = false) {
     const computed = computedColumn[group.id];
     return `<details class="panel" id="${e(group.id)}">
     <summary><strong>${e(group.title)}</strong></summary>
-    <div class="table" tabindex="0"><table><thead><tr>${group.columns.map(column => `<th scope="col">${e(column.label)}</th>`).join('')}${computed ? `<th scope="col">${e(computed[0])}</th>` : ''}</tr></thead>
-    <tbody>${group.rows.map(row => `<tr>${row.map((value, index) => `<td>${e(display(value, group.columns[index]))}</td>`).join('')}${computed ? `<td>${e(cashAmount(computed[1][row[0]]))}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+    <div class="table record-table" tabindex="0"><table><thead><tr>${group.columns.map(column => `<th scope="col">${e(column.label)}</th>`).join('')}${computed ? `<th scope="col">${e(computed[0])}</th>` : ''}</tr></thead>
+    <tbody>${group.rows.map(row => `<tr>${row.map((value, index) => `<td data-label="${e(group.columns[index].label)}">${e(display(value, group.columns[index]))}</td>`).join('')}${computed ? `<td data-label="${e(computed[0])}">${e(cashAmount(computed[1][row[0]]))}</td>` : ''}</tr>`).join('')}</tbody></table></div>
     ${group.id === 'mortgage' ? summary([
       ['Annual PITI', cashAmount(totals.annualPiti)], ['Estimated monthly escrow', cashAmount(totals.monthlyEscrow)],
       ['Implied monthly principal and interest', cashAmount(totals.monthlyPrincipalInterest)],

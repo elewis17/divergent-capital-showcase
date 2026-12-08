@@ -191,6 +191,17 @@ details > summary { min-height: 44px; padding-block: 10px; cursor: pointer; }
 table { width: 100%; border-collapse: collapse; }
 th, td { padding: 9px; text-align: start; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); }
+/* Phone tables (CF-7, DS-R). Record lists stack into label/value rows; the comparison table is desktop-only. */
+@media (max-width: 599px) {
+  .record-table { overflow: visible; }
+  .record-table thead { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+  .record-table table, .record-table tbody, .record-table tr, .record-table td { display: block; }
+  .record-table tr { padding-block: 8px; border-bottom: 1px solid var(--border); }
+  .record-table td { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; padding: 4px 0; border: 0; text-align: end; overflow-wrap: anywhere; }
+  .record-table td::before { content: attr(data-label); flex: none; max-width: 50%; color: var(--muted); text-align: start; }
+}
+.comparison-details { display: none; }
+@media (min-width: 768px) { .comparison-details { display: block; } }
 .decision-card.incomplete { border-color: #493b24; }
 .decision-card .decision-status { font-weight: 650; }
 .decision-card.incomplete .decision-status { color: var(--warning); }
