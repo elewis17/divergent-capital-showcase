@@ -1,12 +1,14 @@
-import { assumptions, countedSpending, loans, monthLabel, money as formatMoney, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
+import { assumptions, countedSpending, loans, monthLabel, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
 import { payoffMonthLabel, payoffProjection, payoffTimeline } from '../assets/payoff.mjs';
 import { alfredHome } from './environment.mjs';
+import { formatMoney, formatMonthly, formatPercent } from './format.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
 const words = value => value.replace(/[A-Z]/g, c => ' ' + c.toLowerCase()).replace(/^./, c => c.toUpperCase());
-const money = value => Number.isFinite(value) ? formatMoney(value) : 'Pending inputs';
-const pct = value => Number.isFinite(value) ? (value * 100).toFixed(1) + '%' : 'Pending inputs';
+// Display formatting comes from format.mjs (CF-9): whole dollars everywhere except statement figures.
+const money = value => formatMoney(value);
+const pct = value => formatPercent(value);
 function field(name, label, value, type = 'number') {
   return `<label>${e(label)}<input name="${e(name)}" data-type="${type}" type="${type}" value="${e(value)}"${type === 'number' ? ' step="any" placeholder="Enter value"' : ''}></label>`;
 }
@@ -16,8 +18,7 @@ function select(name, label, value, entries) {
 const grid = body => `<div class="fields">${body}</div>`;
 const section = (title, body) => `<section class="panel"><h2>${title}</h2>${body}</section>`;
 const csrf = token => `<input type="hidden" name="csrf" value="${e(token)}">`;
-const summary = (pairs, rich = false) => `<dl>${pairs.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${v == null || v === '' ? 'Pending inputs' : rich ? v : e(v)}</dd></div>`).join('')}</dl>`;
-const cashAmount = value => Number.isFinite(value) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value) : 'Pending inputs';
+const summary = (pairs, rich = false) => `<dl>${pairs.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${v == null || v === '' ? 'Pending' : rich ? v : e(v)}</dd></div>`).join('')}</dl>`;
 // Four tabs, each with its child screens (CF-2). A child screen keeps its parent tab current on
 // the phone, shows a back link, and sits indented under the parent in the desktop sidebar.
 // Children marked `contextual` only appear in the sidebar while you're on them.
@@ -71,7 +72,7 @@ export function signIn(token, notice = '', google = false) {
   <label>Password<input autocomplete="current-password" name="password" type="password" required></label><button>Sign in</button></form>${google ? `<form method="post" action="/sign-in" class="oauth">${csrf(token)}<button name="provider" value="google">Continue with Google</button></form>` : ''}</section>`);
 }
 const forecastBasis = { kind: 'forecast', source: 'Personal CFO calculation engine' };
-const basisLabels = { actual: 'Verified actual', estimate: 'Estimate', assumption: 'Assumption', forecast: 'Forecast' };
+const basisLabels = { actual: 'Owner-confirmed', estimate: 'Estimate', assumption: 'Assumption', forecast: 'Forecast' };
 const date = (asOf, month) => month == null || !asOf ? 'Date pending' : new Intl.DateTimeFormat('en-US', {
   month: 'long', year: 'numeric', timeZone: 'UTC'
 }).format(new Date(monthLabel(asOf, month) + '-01T00:00:00Z'));
@@ -183,9 +184,9 @@ const heroBackdrop = `<svg class="hero-net" viewBox="0 0 800 560" preserveAspect
 
 function savingsSummary(plan, progress) {
   return summary([
-    [plan.estimatedBalance ? 'Financial Freedom balance (estimated)' : 'Financial Freedom balance', cashAmount(plan.balance)],
-    ['Mortgage payoff savings goal', cashAmount(plan.target)],
-    ['Remaining to save', cashAmount(progress.remaining)],
+    [plan.estimatedBalance ? 'Financial Freedom balance (estimated)' : 'Financial Freedom balance', money(plan.balance)],
+    ['Mortgage payoff savings goal', money(plan.target)],
+    ['Remaining to save', money(progress.remaining)],
     ...(progress.transfers != null ? [['Monthly transfers to goal before bonus or refund', String(progress.transfers)]] : []),
     ...(progress.withDeposits != null ? [['Monthly transfers if planned deposits arrive', String(progress.withDeposits)]] : [])
   ]);
@@ -202,7 +203,7 @@ function recordedBudget(position) {
     ['Pay left after recorded spending and savings', position?.remainingAfterTransfer],
     ['Recorded unrestricted cash', position?.recordedCash]
   ].filter(([, value]) => value != null);
-  return pairs.length ? summary(pairs.map(([label, value]) => [label, cashAmount(value)])) : '';
+  return pairs.length ? summary(pairs.map(([label, value]) => [label, money(value)])) : '';
 }
 
 function plannedSavings(data) {
@@ -213,7 +214,7 @@ function plannedSavings(data) {
   const months = targetMonth && data.financialProfile.asOf ? monthIndex(targetMonth) - monthIndex(data.financialProfile.asOf) : null;
   const targetBalance = months > 0 && plan?.monthlyTransfer != null ? plan.balance + months * plan.monthlyTransfer : null;
   return progress ? section('Financial Freedom', savingsSummary(data.mortgageSavings, progress) +
-    (targetBalance != null ? summary([['Savings by ' + targetMonth + ' at the current transfer rate', cashAmount(targetBalance)]]) +
+    (targetBalance != null ? summary([['Savings by ' + targetMonth + ' at the current transfer rate', money(targetBalance)]]) +
       '<p class="muted">Uses the monthly transfer alone, before interest or extra deposits. The payoff amount at that date still needs the loan breakdown.</p>' : '') +
     button('Review savings and property reserves', '/inputs#cash-plans')) : '';
 }
@@ -227,27 +228,27 @@ function ownerFinancialProfile(data) {
   return section('Financial plan · owner estimates', `
     <p class="muted">Figures as of ${e(profile.asOf)}.</p>
     ${summary([
-      ['Cash across household and rental accounts', cashAmount(cash.total)],
-      ['Financial Freedom, included in total cash', cashAmount(cash.financialFreedom)],
-      ['Employer stock', cashAmount(investments.ups)],
-      ['Retirement accounts', cashAmount(investments.retirement)],
+      ['Cash across household and rental accounts', money(cash.total)],
+      ['Financial Freedom, included in total cash', money(cash.financialFreedom)],
+      ['Employer stock', money(investments.ups)],
+      ['Retirement accounts', money(investments.retirement)],
       ['Retirement exposure', investments.retirementExposure?.join(', ')],
       ['Employer retirement plan', investments.employerPlan],
       ['Planned investment withdrawals', investments.plannedWithdrawals ? 'Planned' : 'None reported'],
-      ['Historical real estate equity', cashAmount(investments.realEstateEquity)],
-      ['Gross W-2 base salary', cashAmount(income.salary)],
-      ['Typical annual gross bonus', cashAmount(income.bonus)],
-      ['Typical gross compensation', cashAmount(income.salary + income.bonus)],
-      ['Combined annual savings and investing estimate', cashAmount(income.annualSavings)]
+      ['Historical real estate equity', money(investments.realEstateEquity)],
+      ['Gross W-2 base salary', money(income.salary)],
+      ['Typical annual gross bonus', money(income.bonus)],
+      ['Typical gross compensation', money(income.salary + income.bonus)],
+      ['Combined annual savings and investing estimate', money(income.annualSavings)]
     ])}
     <h3>Goals</h3>${summary([
-      ['Primary mortgage estimated principal', cashAmount(mortgage.balance)],
+      ['Primary mortgage estimated principal', money(mortgage.balance)],
       ['Primary mortgage rate', pct(mortgage.annualRate)],
-      ['Full monthly mortgage payment', cashAmount(mortgage.fullPayment)],
+      ['Full monthly mortgage payment', money(mortgage.fullPayment)],
       ['Target mortgage payoff month', mortgage.targetMonth],
       ['Financial independence target', target(goals.independenceAge)],
-      ['Free cash flow target · ' + target(goals.freeCashFlowAge), cashAmount(goals.annualFreeCashFlow)],
-      ['Of that, target income from productive assets', cashAmount(goals.annualProductiveIncome)],
+      ['Free cash flow target · ' + target(goals.freeCashFlowAge), money(goals.annualFreeCashFlow)],
+      ['Of that, target income from productive assets', money(goals.annualProductiveIncome)],
       ['Long-term projection target', target(goals.wealthProjectionAge)]
     ])}
     <p class="muted">Goal amounts and ages are planning targets. Projected cash flow needs the loan and recurring income details in Data Confidence.</p>
@@ -320,7 +321,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
                 ['Monthly funding pace', `<strong class="accent" data-payoff-monthly>${e(money(projection.monthly))}</strong>`],
                 ...[['Take-home pay', budget?.employmentIncome], ['Household budget', budget?.monthlyBudget]]
                   .filter(([, value]) => Number.isFinite(value))
-                  .map(([label, value]) => [label, `<strong>${e(cashAmount(value))} / mo</strong>`])
+                  .map(([label, value]) => [label, `<strong>${e(formatMonthly(value))}</strong>`])
               ], true)}
             </div>
           </div>
@@ -375,27 +376,32 @@ export function payoffPlan({ data, baseline, masterData }, token) {
 export function masterDataPage(records, totals, token, saved = false) {
   if (!records) return layout('Master Data', section('No master records loaded', '<p>Open Inputs to review the forecast records.</p>' +
     button('Open Inputs', '/inputs')), token, '/master-data', '', false, '/inputs');
-  const display = (value, column) => value == null || value === '' ? 'Pending verification'
-    : column.type === 'currency' ? cashAmount(value) : String(value);
+  // Mortgage and rental performance tie to statements, so every money figure in those two sections
+  // shows cents; every other section is whole dollars (CF-9, DS-F2). Never mixed within a section.
+  const statementSections = ['mortgage', 'rental-performance'];
+  const statement = value => formatMoney(value, { statement: true, missing: 'Needs statement' });
+  const display = (value, column, cents) => value == null || value === '' ? 'Pending verification'
+    : column.type === 'currency' ? (cents ? statement(value) : money(value)) : String(value);
   const computedColumn = {
     properties: ['Annual rent', totals.annualRentByProperty],
     accounts: ['Balance from Financial Position', totals.balancesByAsset]
   };
   const groups = records.sections.map(group => {
     const computed = computedColumn[group.id];
+    const cents = statementSections.includes(group.id);
     return `<details class="panel" id="${e(group.id)}">
     <summary><strong>${e(group.title)}</strong></summary>
     <div class="table record-table" tabindex="0"><table><thead><tr>${group.columns.map(column => `<th scope="col">${e(column.label)}</th>`).join('')}${computed ? `<th scope="col">${e(computed[0])}</th>` : ''}</tr></thead>
-    <tbody>${group.rows.map(row => `<tr>${row.map((value, index) => `<td data-label="${e(group.columns[index].label)}">${e(display(value, group.columns[index]))}</td>`).join('')}${computed ? `<td data-label="${e(computed[0])}">${e(cashAmount(computed[1][row[0]]))}</td>` : ''}</tr>`).join('')}</tbody></table></div>
+    <tbody>${group.rows.map(row => `<tr>${row.map((value, index) => `<td data-label="${e(group.columns[index].label)}">${e(display(value, group.columns[index], cents))}</td>`).join('')}${computed ? `<td data-label="${e(computed[0])}">${e(money(computed[1][row[0]]))}</td>` : ''}</tr>`).join('')}</tbody></table></div>
     ${group.id === 'mortgage' ? summary([
-      ['Annual PITI', cashAmount(totals.annualPiti)], ['Estimated monthly escrow', cashAmount(totals.monthlyEscrow)],
-      ['Implied monthly principal and interest', cashAmount(totals.monthlyPrincipalInterest)],
-      ['Annual principal and interest avoided after payoff', cashAmount(totals.annualPrincipalInterest)]
+      ['Annual PITI', statement(totals.annualPiti)], ['Estimated monthly escrow', statement(totals.monthlyEscrow)],
+      ['Implied monthly principal and interest', statement(totals.monthlyPrincipalInterest)],
+      ['Annual principal and interest avoided after payoff', statement(totals.annualPrincipalInterest)]
     ]) : ''}
     ${group.id === 'rental-performance' ? summary([
-      ['Monthly gross rental revenue', cashAmount(totals.monthlyGrossRent)],
-      ['Implied monthly expenses and debt service', cashAmount(totals.impliedMonthlyRentalCosts)],
-      ['Estimated monthly net rental cash flow', cashAmount(totals.monthlyRentalNetEstimate)]
+      ['Monthly gross rental revenue', statement(totals.monthlyGrossRent)],
+      ['Implied monthly expenses and debt service', statement(totals.impliedMonthlyRentalCosts)],
+      ['Estimated monthly net rental cash flow', statement(totals.monthlyRentalNetEstimate)]
     ]) : ''}
     ${group.note ? `<p class="muted">${e(group.note)}</p>` : ''}
     <details><summary>Edit ${e(group.title)}</summary>
@@ -416,10 +422,10 @@ export function masterDataPage(records, totals, token, saved = false) {
     <section class="panel">
       <h2>Financial master records</h2><p class="muted">Effective ${e(records.effectiveDate)} · Revision ${e(records.revision)}</p>
       ${summary([
-        ['Total cash', cashAmount(totals.cash)], ['Total financial assets', cashAmount(totals.financialAssets)],
-        ['Estimated net worth', cashAmount(totals.estimatedNetWorth)], ['Annual gross compensation', cashAmount(totals.grossCompensation)],
-        ['Monthly gross rent', cashAmount(totals.monthlyGrossRent)], ['Annual gross rent', cashAmount(totals.annualGrossRent)],
-        ['Implied annual rental costs', cashAmount(totals.impliedAnnualRentalCosts)]
+        ['Total cash', money(totals.cash)], ['Total financial assets', money(totals.financialAssets)],
+        ['Estimated net worth', money(totals.estimatedNetWorth)], ['Annual gross compensation', money(totals.grossCompensation)],
+        ['Monthly gross rent', money(totals.monthlyGrossRent)], ['Annual gross rent', money(totals.annualGrossRent)],
+        ['Implied annual rental costs', money(totals.impliedAnnualRentalCosts)]
       ])}
       <div class="actions">${button('Download JSON', '/master-data.json')}${button('Open Inputs', '/inputs', 'ghost')}</div>
       <p class="muted">Totals recalculate from the saved records. Use Inputs to review figures before applying them to the forecast.</p>
@@ -537,7 +543,7 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
     </div>
     <div class="forecast-date forecast-crossing">
       <p class="date-context">First crossing · Milestone only</p>
-      ${statusHeadline(state.first != null ? { text: date(data.asOf, state.first), status: 'milestone' } : rows ? { text: 'Not reached', status: 'none' } : { text: 'Pending inputs', status: 'attention' })}
+      ${statusHeadline(state.first != null ? { text: date(data.asOf, state.first), status: 'milestone' } : rows ? { text: 'Not reached', status: 'none' } : { text: 'Pending', status: 'attention' })}
     </div>
   </div>`;
   return layout('Forecast', `${changeBanner(change)}${confidenceLink(baseline, data)}
@@ -600,14 +606,14 @@ export function moneyFlow({ data, baseline, property }, token) {
   const grossRent = ownerRentals?.reduce((sum, item) => sum + item.monthlyRent, 0);
   const margins = (ownerRentals ?? []).filter(item => !item.sharedWithHousehold).flatMap(item => {
     const plan = data.propertyCashPlans?.find(plan => plan.name === item.checkingPlan);
-    return Number.isFinite(plan?.monthlyExpenses) ? [[item.name, cashAmount(item.monthlyRent - plan.monthlyExpenses) + ' / mo']] : [];
+    return Number.isFinite(plan?.monthlyExpenses) ? [[item.name, money(item.monthlyRent - plan.monthlyExpenses) + ' / mo']] : [];
   });
   const expectedRent = ownerRentals?.length ? section('Current gross rent · owner-reported', summary([
-    ...ownerRentals.map(item => [item.name, cashAmount(item.monthlyRent) + ' / mo']),
-    ['Total recurring gross rent', cashAmount(grossRent) + ' / mo'],
-    ['Annual recurring gross rent', cashAmount(grossRent * 12)],
+    ...ownerRentals.map(item => [item.name, money(item.monthlyRent) + ' / mo']),
+    ['Total recurring gross rent', money(grossRent) + ' / mo'],
+    ['Annual recurring gross rent', money(grossRent * 12)],
     ...ownerRentals.filter(item => item.temporaryFee).map(item => [
-      item.name + ' temporary pet fee', cashAmount(item.temporaryFee.monthlyAmount) + ' / mo through ' + item.temporaryFee.through
+      item.name + ' temporary pet fee', money(item.temporaryFee.monthlyAmount) + ' / mo through ' + item.temporaryFee.through
     ])
   ]) + (margins.length ? '<h3>Rent less recorded property costs</h3>' + summary(margins) +
     '<p class="muted">Uses current reported rent and historical expenses. Vacancy, reserve contributions, and rental income taxes still need to be verified.</p>' : '') +
@@ -617,8 +623,8 @@ export function moneyFlow({ data, baseline, property }, token) {
     <p class="muted">${e(data.rentalHistory.period)}. These are historical entries. Current rent and property distributions need a verified DealStack snapshot.</p>
     <div class="dashboard-detail">${data.rentalHistory.properties.map(item => `<div>
       <h3>${e(item.name)}</h3>${summary([
-        ['Recorded deposits labeled rent', item.rentCredits ? cashAmount(item.rentCredits) : 'No deposits explicitly labeled rent'],
-        ['Recorded mortgage and operating expenses', cashAmount(item.expenses)]
+        ['Recorded deposits labeled rent', item.rentCredits ? money(item.rentCredits) : 'No deposits explicitly labeled rent'],
+        ['Recorded mortgage and operating expenses', money(item.expenses)]
       ])}${item.review ? `<p class="muted">${e(item.review)}</p>` : ''}
     </div>`).join('')}</div>`) : '';
   if (!row) return layout('Money Flow', `${confidenceLink(baseline, data)}
@@ -662,7 +668,7 @@ export function moneyFlow({ data, baseline, property }, token) {
     ${data.properties?.map(p => `<div class="property-link"><b>${e(p.name)}</b>${p.href ? button('Open in DealStack', p.href) : ''}${p.decisionHref ? button('Open decision memo', p.decisionHref) : ''}</div>`).join('') ?? ''}
     ${button('Back to Cockpit', '/')}</section></div>${traces.sheets()}`, token, '/money-flow', 'How investment cash flow covers living expenses.', data.environment !== 'live', '/');
 }
-const kinds = [['actual', 'Verified actual'], ['estimate', 'Estimate'], ['assumption', 'Assumption']];
+const kinds = [['actual', 'Owner-confirmed'], ['estimate', 'Estimate'], ['assumption', 'Assumption']];
 const evidence = (path, data = {}, label = 'Input basis') => `<fieldset class="evidence"><legend>${e(label)}</legend>${grid(select(path + '.kind', 'Basis', data.kind, kinds) + field(path + '.source', 'Source or estimate method', data.source, 'text') + field(path + '.asOf', 'Source date', data.asOf, 'date'))}<label class="confirmation"><input type="checkbox" name="${e(path)}.reconfirm" value="yes">${data.reviewRequired ? 'I reviewed the imported categories and confirm this estimate' : 'Confirm source for changed values'}</label>
 ${data.reviewRequired ? '<p>Imported estimate pending review.</p>' : ''}</fieldset>`;
 const debtControls = (prefix, debt) => grid([
@@ -701,7 +707,7 @@ function spendingRow(prefix, row) {
         <label class="confirmation"><input type="checkbox" name="${e(prefix)}.includesPrimaryMortgage" value="yes"${row.includesPrimaryMortgage ? ' checked' : ''}>Includes primary mortgage principal and interest</label></div>`
         : `<input type="hidden" name="${e(prefix)}.includesPrimaryMortgage" value="${row.includesPrimaryMortgage ? 'yes' : ''}">`}
       ${isMisc ? '<p class="muted">Review the largest items against your source. Edit the category to assign an amount elsewhere.</p>' : ''}
-      ${evidence(prefix + '.evidence', source, 'Verified actual requires a source.')}
+      ${evidence(prefix + '.evidence', source, 'Owner-confirmed requires a source.')}
       <div class="actions"><button type="button" class="btn" data-review="confirm">Confirm against source</button>
       <button type="button" class="btn quiet" data-review="estimate">${isMisc ? 'Keep in Misc as estimate' : 'Keep as estimate'}</button>
       <button type="button" class="quiet" data-remove>Remove row</button></div>
@@ -746,9 +752,9 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
       field(prefix + '.transfer', 'Planned transfer to savings', plan.transfer) +
       field(prefix + '.expensesSource', 'Property expense source', plan.expensesSource, 'text')
     ) + (position ? summary([
-      ['Reserve floor', cashAmount(position.floor)],
-      ['Cash above the reserve floor', cashAmount(position.available)],
-      ['Balance after planned transfer', position.afterTransfer == null ? 'No transfer entered' : cashAmount(position.afterTransfer)]
+      ['Reserve floor', money(position.floor)],
+      ['Cash above the reserve floor', money(position.available)],
+      ['Balance after planned transfer', position.afterTransfer == null ? 'No transfer entered' : money(position.afterTransfer)]
     ]) + (position.preservesFloor === false ? '<p class="callout">This transfer would leave checking below the reserve floor.</p>' : '')
       : '<p class="muted">Enter the checking balance, monthly expenses and reserve months to calculate available cash.</p>'));
   };
@@ -775,7 +781,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
   ${inputGroup('investments', 'Investments', '<p>One cash-flow model per account.</p>' + accounts +
     grid(field('contribution', 'Committed monthly investment contribution', data.contribution) +
       select('contributionAccount', 'Contribution account', data.contributionAccount, values(data.accounts))))}
-  ${inputGroup('reserves', 'Reserves', `<p>Emergency floor · at least 6 months of household spending${householdEmergencyTarget != null ? ' · ' + e(cashAmount(householdEmergencyTarget)) : ''}.</p>
+  ${inputGroup('reserves', 'Reserves', `<p>Emergency floor · at least 6 months of household spending${householdEmergencyTarget != null ? ' · ' + e(money(householdEmergencyTarget)) : ''}.</p>
     <p>Enter reserve balances separately from unrestricted cash. Enter property targets in DealStack.</p>
     ${list('reserves', data.reserves ?? [], (p, r) => editable(grid(field(p + '.name', 'Reserve name', r.name, 'text') +
       select(p + '.kind', 'Reserve type', r.kind || (/^emergency/i.test(r.name ?? '') ? 'emergency' : ''), [['emergency', 'Emergency'], ['other', 'Other required reserve']]) +
@@ -860,12 +866,12 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
         field('rental', 'Change in monthly cash from property after costs and reserves', null) +
         field('business', 'Estimated monthly business cash after costs and taxes', null) +
         field('expenses', 'Change in monthly household expenses', null))}
-      <p><strong>Monthly change:</strong> <output data-monthly-change>$0.00</output> · <strong>Annualized change:</strong> <output data-annual-change>$0.00</output></p>
+      <p><strong>Monthly change:</strong> <output data-monthly-change>$0</output> · <strong>Annualized change:</strong> <output data-annual-change>$0</output></p>
     </div>`) : '';
     return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>
       ${statusHeadline(dateHeadline(baseline, data.asOf))}${summary([
         ['Coverage today', Number.isFinite(baseline.current?.coverage) ? pct(baseline.current.coverage) : 'Investment inputs pending'],
-        ['Household reserve floor', cashAmount(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
+        ['Household reserve floor', money(baseline.current?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
       ${cashFlowWhatIf ? `<div class="stack">${cashFlowWhatIf}</div>` : ''}
       ${!best ? baseline.confidence.status === 'Ready'
         ? '<p class="callout">No costed decision moves the date sooner. Cost the incomplete decisions or adjust an alternative to compare again.</p>'
