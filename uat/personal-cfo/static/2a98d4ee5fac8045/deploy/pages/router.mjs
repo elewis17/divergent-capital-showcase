@@ -1,15 +1,13 @@
 import { bindJsonForms } from '../../assets/forms.js';
 import { bindPayoffControls } from '../../assets/payoff.mjs';
-import { decisionTypes, evaluate, scenarios } from '../../src/engine.mjs';
+import { evaluate } from '../../src/engine.mjs';
 import { masterDataTotals } from '../../src/master-data.mjs';
 import { normalizeDecision } from '../../src/records.mjs';
-import {
-  cockpit, confidenceScreen, decisionEffects, decisions, forecast, inputs, layout,
-  masterDataPage, moneyFlow, ownerDirectory, reviewStates
-} from '../../src/views.mjs';
+import { decisionEffects, layout } from '../../src/views.mjs';
 import { createAuth } from '../../src/client/auth.mjs';
 import config from './config.mjs';
 import { demoDecisions, fictionalInputs, fictionalMasterData, reviewData } from './fixtures.mjs';
+import { renderRoute } from './render.mjs';
 import { pageUrl } from './routes.mjs';
 import { createDataStub } from './stub-data.mjs';
 import { createSupabaseData } from './supabase-data.mjs';
@@ -64,54 +62,8 @@ if (!auth) {
 const data = stub?.data(params.get('review'));
 const notice = params.has('saved') ? 'Saved.' : '';
 
-function forecastPage() {
-  const list = stub.decisions(params.get('review'));
-  const requested = params.get('type');
-  const active = decisionTypes.includes(requested) ? requested : list.selected;
-  const savedDecision = list.entries[active] ?? { type: active };
-  const edit = route === '/decisions' && params.has('edit');
-  const evaluated = evaluate(data, edit ? savedDecision : null, Object.values(list.entries));
-  const scenario = params.get('scenario');
-  const property = params.get('property');
-  const result = {
-    data, ...evaluated, edit, savedDecision,
-    scenario: scenarios.includes(scenario) ? scenario : 'base',
-    property: data.properties?.some(item => item.id === property) ? property : null
-  };
-  switch (route) {
-    case '/': return cockpit({ ...result, masterData: stub.masterData() }, demoToken);
-    case '/forecast': return forecast(result, demoToken);
-    case '/money-flow': return moneyFlow(result, demoToken);
-    case '/decisions': return decisions(result, demoToken, notice);
-    case '/inputs': return inputs(data, demoToken, notice, null, evaluated.baseline);
-    case '/confidence': return confidenceScreen(result, demoToken);
-  }
-}
-
 function renderPage() {
-  if (gate) return gate;
-  switch (route) {
-    case '/master-data': {
-      const records = stub.masterData();
-      return masterDataPage(records, masterDataTotals(records), demoToken, params.has('saved'));
-    }
-    case '/decisions/preview': {
-      const type = params.get('type');
-      const list = stub.decisions(params.get('review'));
-      const comparison = evaluate(data, list.entries[type] ?? { type });
-      return layout('Decision preview', '<section class="panel"><h2>Effects</h2>' +
-        decisionEffects(data, comparison.baseline, comparison.decision) + '</section>', demoToken, '/decisions');
-    }
-    case '/owner-directory': return ownerDirectory(params.get('view') === 'public');
-    case '/review-states': return reviewStates(demoToken);
-    case '/auth/callback':
-    case '/sign-in':
-    case '/sign-out':
-      return layout('Personal CFO preview', '<section class="panel login"><p>This preview uses fictional data.</p>' +
-        '<a class="btn primary" href="/">Open preview</a></section>');
-    default:
-      return forecastPage() ?? layout('Page not found', '<a class="btn" href="/">Return to Cockpit</a>');
-  }
+  return gate ?? renderRoute({ route, params, stub, data, notice, token: demoToken });
 }
 
 async function sendJson(destination, form, signal) {

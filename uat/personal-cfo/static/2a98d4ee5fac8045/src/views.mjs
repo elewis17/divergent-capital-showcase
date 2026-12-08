@@ -17,30 +17,50 @@ const section = (title, body) => `<section class="panel"><h2>${title}</h2>${body
 const csrf = token => `<input type="hidden" name="csrf" value="${e(token)}">`;
 const summary = (pairs, rich = false) => `<dl>${pairs.map(([k, v]) => `<div><dt>${e(k)}</dt><dd>${v == null || v === '' ? 'Pending inputs' : rich ? v : e(v)}</dd></div>`).join('')}</dl>`;
 const cashAmount = value => Number.isFinite(value) ? new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD' }).format(value) : 'Pending inputs';
-const navLinks = [['/', 'Cockpit', 'cockpit'], ['/forecast', 'Forecast', 'forecast'], ['/decisions', 'Decisions', 'decisions'], ['/inputs', 'Inputs', 'inputs']];
-const desktopLinks = [...navLinks, ['/money-flow', 'Money Flow', 'money'], ['/confidence', 'Data Confidence', 'confidence']];
+// Four tabs, each with its child screens (CF-2). A child screen keeps its parent tab current on
+// the phone, shows a back link, and sits indented under the parent in the desktop sidebar.
+// Children marked `contextual` only appear in the sidebar while you're on them.
+const navTree = [
+  { href: '/', label: 'Cockpit', screen: 'Cockpit', icon: 'cockpit', children: [
+    { href: '/money-flow', label: 'Money Flow' }, { href: '/confidence', label: 'Data Confidence' },
+    { href: '/review-states', label: 'Review UAT states', contextual: true }] },
+  { href: '/forecast', label: 'Forecast', screen: 'Forecast', icon: 'forecast', children: [] },
+  { href: '/decisions', label: 'Decisions', screen: 'Decision Lab', icon: 'decisions', children: [
+    { href: '/decisions/preview', label: 'Decision preview', contextual: true }] },
+  { href: '/inputs', label: 'Inputs', screen: 'Inputs', icon: 'inputs', children: [
+    { href: '/master-data', label: 'Master Data' }] }
+];
 const icons = {
   cockpit: '<rect x="4" y="4" width="16" height="16" rx="3"/><path d="M8 15l3-3 2 2 3-5"/>',
   forecast: '<path d="M4 19V5M4 19h16M7 15l4-4 3 2 5-6"/>',
   decisions: '<path d="M6 5v6m0 0v8m0-8h7l5-5m-5 5 5 5M15 6h3v3m-3 7h3v-3"/>',
-  inputs: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>',
-  money: '<path d="M4 7h16M4 12h11m-11 5h7m5-1 2 2 3-4"/>',
-  confidence: '<path d="M12 3l7 3v5c0 4-2.5 7.5-7 10-4.5-2.5-7-6-7-10V6l7-3zm-3 9 2 2 4-4"/>'
+  inputs: '<rect x="5" y="4" width="14" height="16" rx="2"/><path d="M8 8h8m-8 4h8m-8 4h5"/>'
 };
 const icon = name => `<svg viewBox="0 0 24 24" width="21" height="21" fill="none" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${icons[name]}</svg>`;
 export const directoryHomeLink = '<a class="quiet directory-home" href="https://divergentcapitalllc.com/alfred/" aria-label="Home to the Alfred directory">Home</a>';
-export function layout(title, body, token, current = '/', subtitle = '', preview = true) {
-  const active = current === '/money-flow' || current === '/confidence' ? '/' : current;
-  const nav = (position, links, selected) => `<nav class="${position}" aria-label="Personal CFO">${links.map(([href, label, name]) => `<a href="${href}"${selected === href ? ' aria-current="page"' : ''}>${icon(name)}<span>${label}</span></a>`).join('')}</nav>`;
+// `current` is this screen's route; `parent` is the tab it belongs to when it's a child screen.
+export function layout(title, body, token, current = '/', subtitle = '', preview = true, parent = null) {
+  const tab = parent ?? current;
+  const here = href => href === current ? ' aria-current="page"' : '';
+  const link = (item, selected) => `<a href="${item.href}"${selected}>${icon(item.icon)}<span>${item.label}</span></a>`;
+  const bottomNav = `<nav class="bottom-nav" aria-label="Personal CFO">${navTree.map(item => link(item, item.href === tab ? ' aria-current="page"' : '')).join('')}</nav>`;
+  const sideNav = `<nav class="side-nav" aria-label="Personal CFO">${navTree.map(item => {
+    const children = item.children.filter(child => !child.contextual || child.href === current);
+    const open = parent && item.href === parent ? ' class="is-parent"' : '';
+    return `<a href="${item.href}"${here(item.href) || open}>${icon(item.icon)}<span>${item.label}</span></a>` +
+      (children.length ? `<div class="side-children">${children.map(child => `<a href="${child.href}"${here(child.href)}><span>${child.label}</span></a>`).join('')}</div>` : '');
+  }).join('')}</nav>`;
+  const parentItem = parent && navTree.find(item => item.href === parent);
+  const back = parentItem ? `<a class="back-link" href="${parentItem.href}"><span aria-hidden="true">‹</span> ${e(parentItem.screen)}</a>` : '';
   const brand = `<span class="brand-mark" aria-hidden="true">✦</span><span><b>Personal CFO</b>${token ? `<small class="preview-label">${preview ? 'UAT · Fictional data' : 'Owner only'}</small>` : ''}</span>`;
   return `<!doctype html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover"><meta name="color-scheme" content="dark"><title>${e(title)} · Personal CFO${preview ? ' UAT' : ''}</title><link rel="stylesheet" href="/assets/app.css"><script type="module" src="/assets/forms.js" data-bind-cfo-forms></script><script defer src="/assets/design.js"></script></head>
   <body class="${token ? 'authenticated' : 'locked'}"><a class="skip" href="#main">Skip to content</a><div class="shell">
-    ${token ? `<aside class="desktop-sidebar">${nav('side-nav', desktopLinks, current)}</aside>` : ''}
+    ${token ? `<aside class="desktop-sidebar">${sideNav}</aside>` : ''}
     <main id="main" tabindex="-1">
     <div class="app-header">${token ? `<a class="brand" href="/">${brand}</a>` : `<span class="brand">${brand}</span>`}
       <div class="app-header-actions">${directoryHomeLink}${token ? `<form method="post" action="/sign-out">${csrf(token)}<button class="quiet">Sign out</button></form>` : ''}</div>
     </div>
-    <header class="screen-head"><div><h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div></header>${body}</main>${token ? nav('bottom-nav', navLinks, active) : ''}
+    <header class="screen-head">${back}<div><h1>${e(title)}</h1>${subtitle ? `<p>${e(subtitle)}</p>` : ''}</div></header>${body}</main>${token ? bottomNav : ''}
   </div></body></html>`;
 }
 export function signIn(token, notice = '', google = false) {
@@ -329,7 +349,7 @@ function payoffCockpit(data, baseline, masterData, token) {
 
 export function masterDataPage(records, totals, token, saved = false) {
   if (!records) return layout('Master Data', section('No master records loaded', '<p>Open Inputs to review the forecast records.</p>' +
-    button('Open Inputs', '/inputs')), token, '/inputs', '', false);
+    button('Open Inputs', '/inputs')), token, '/master-data', '', false, '/inputs');
   const display = (value, column) => value == null || value === '' ? 'Pending verification'
     : column.type === 'currency' ? cashAmount(value) : String(value);
   const computedColumn = {
@@ -379,7 +399,7 @@ export function masterDataPage(records, totals, token, saved = false) {
       <div class="actions">${button('Download JSON', '/master-data.json')}${button('Open Inputs', '/inputs', 'ghost')}</div>
       <p class="muted">Totals recalculate from the saved records. Use Inputs to review figures before applying them to the forecast.</p>
     </section>
-    <div class="stack payoff-details">${groups}</div>`, token, '/inputs', '', false);
+    <div class="stack payoff-details">${groups}</div>`, token, '/master-data', '', false, '/inputs');
 }
 
 export function cockpit({ data, baseline, alternatives = [], change, masterData }, token) {
@@ -547,7 +567,7 @@ export function confidenceScreen({ data, baseline }, token) {
         : `<p>${e(basisLabels[evidence[0].kind] || 'Source recorded')}</p>${button('Review in Inputs', href)}`}
         ${evidence.length ? `<ul class="evidence">${evidence.map(r => `<li>${chip(r.kind)} ${e(r.source || 'No source recorded')} · ${e(r.asOf || 'No date recorded')}</li>`).join('')}</ul>` : ''}
       </section>`;
-    }).join('')}</div><p class="muted footer-note">A figure counts as verified only when you confirm it against a source, or it arrives from DealStack as an actual.</p>`, token, '/confidence', '', data.environment !== 'live');
+    }).join('')}</div><p class="muted footer-note">A figure counts as verified only when you confirm it against a source, or it arrives from DealStack as an actual.</p>`, token, '/confidence', '', data.environment !== 'live', '/');
 }
 
 export function moneyFlow({ data, baseline, property }, token) {
@@ -586,7 +606,7 @@ export function moneyFlow({ data, baseline, property }, token) {
       ${budget ? section('Recorded monthly budget', budget) : ''}
       ${history}
       ${plannedSavings(data)}
-    </div>`, token, '/money-flow', '', data.environment !== 'live');
+    </div>`, token, '/money-flow', '', data.environment !== 'live', '/');
   const rentals = property ? row.rentals.filter(item => item.id === property) : row.rentals;
   const record = property ? data.properties.find(item => item.id === property) : null;
   const rentalTotal = key => rentals.reduce((total, item) => total + item[key], 0);
@@ -618,7 +638,7 @@ export function moneyFlow({ data, baseline, property }, token) {
       ['Current FI coverage', pct(row.coverage)], ...dates(baseline, data.asOf)
     ])}
     ${data.properties?.map(p => `<div class="property-link"><b>${e(p.name)}</b>${p.href ? button('Open in DealStack', p.href) : ''}${p.decisionHref ? button('Open decision memo', p.decisionHref) : ''}</div>`).join('') ?? ''}
-    ${button('Back to Cockpit', '/')}</section></div>${traces.sheets()}`, token, '/money-flow', 'How investment cash flow covers living expenses.', data.environment !== 'live');
+    ${button('Back to Cockpit', '/')}</section></div>${traces.sheets()}`, token, '/money-flow', 'How investment cash flow covers living expenses.', data.environment !== 'live', '/');
 }
 const kinds = [['actual', 'Verified actual'], ['estimate', 'Estimate'], ['assumption', 'Assumption']];
 const evidence = (path, data = {}, label = 'Input basis') => `<fieldset class="evidence"><legend>${e(label)}</legend>${grid(select(path + '.kind', 'Basis', data.kind, kinds) + field(path + '.source', 'Source or estimate method', data.source, 'text') + field(path + '.asOf', 'Source date', data.asOf, 'date'))}<label class="confirmation"><input type="checkbox" name="${e(path)}.reconfirm" value="yes">${data.reviewRequired ? 'I reviewed the imported categories and confirm this estimate' : 'Confirm source for changed values'}</label>
@@ -882,5 +902,5 @@ export function ownerDirectory(publicView = false) {
 export function reviewStates(token) {
   return layout('Review UAT states', `<section class="panel"><h2>Preview with fictional inputs</h2>
   <div class="actions">${['ready','verification','missing','disconnected','no-date'].map(key => button(words(key.replace('-', ' ')), '/?review=' + key)).join('')}</div>
-  <p class="muted">These review routes never write to your saved inputs.</p></section>`, token);
+  <p class="muted">These review routes never write to your saved inputs.</p></section>`, token, '/review-states', '', true, '/');
 }
