@@ -275,6 +275,9 @@ function returnFromApplication() {
 addEventListener("pageshow", returnFromApplication);
 document.addEventListener("visibilitychange", returnFromApplication);
 setApplication(appFromLocation(), null, false);
+/* keep the page clear of the command bar: bottom padding follows the bar's measured height */
+function syncTermHeight(){document.documentElement.style.setProperty("--term-h",Math.ceil(terminal.getBoundingClientRect().height)+"px")}
+syncTermHeight();if("ResizeObserver" in window)new ResizeObserver(syncTermHeight).observe(terminal);else addEventListener("resize",syncTermHeight);
 var out=document.getElementById("tout"),tin=document.getElementById("tin");
 function say(text){var d=document.createElement("div");d.textContent="ALFRED // "+text;out.appendChild(d);while(out.children.length>5)out.removeChild(out.firstChild);out.scrollTop=out.scrollHeight}
 function run(raw){var cmd=raw.trim().toLowerCase();if(!cmd)return;var found=ORDER.find(function(k){return cmd===k||cmd==="open "+k||cmd===APPS[k].name.toLowerCase()||cmd==="open "+APPS[k].name.toLowerCase()});if(found){openSC(found);return}if(cmd==="apps"||cmd==="atlas"){closeSC();document.getElementById("atlas").scrollIntoView({behavior:RM?"auto":"smooth"});return}if(cmd==="arrive"||cmd==="replay"){replayArrival();return}if(cmd==="network"){setNet(!on);say("The backdrop is now "+(on?"alive.":"at rest."));return}if(cmd==="clear"){out.innerHTML="";return}var matches=filterDestinations(cmd);if(matches.length){openSC(matches[0]);return}say("Find a destination: open real estate portfolio · divergent capital · ai company os · apps · network · replay. This is local navigation.")}

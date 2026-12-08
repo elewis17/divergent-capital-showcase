@@ -43,7 +43,7 @@ body.wayne{--em:#c9a86a;--em2:#5c4a22}
 #arrival .sealwrap .s{width:88px;height:88px;border-radius:50%;border:1px solid #2b332e;display:grid;place-items:center;font-family:var(--disp);font-size:38px;color:var(--ink)}
 #arrival .sealwrap .w{font-family:var(--mono);letter-spacing:.6em;font-size:11px;color:var(--dim);text-transform:uppercase;margin-left:.6em}
 #arrival .skip{position:absolute;right:20px;bottom:16px;font-family:var(--mono);font-size:10px;letter-spacing:.22em;text-transform:uppercase;color:rgba(232,237,232,.34)}
-.wrap{position:relative;z-index:3;max-width:1180px;margin:0 auto;padding:22px 20px 170px}
+.wrap{position:relative;z-index:3;max-width:1180px;margin:0 auto;padding:22px 20px calc(var(--term-h,170px) + 24px)}
 /* status */
 .status{display:flex;flex-wrap:wrap;gap:6px 20px;align-items:center;font-family:var(--mono);font-size:11px;letter-spacing:.16em;text-transform:uppercase;color:var(--faint);border-bottom:1px solid var(--line2);padding-bottom:13px}
 .dot{width:7px;height:7px;border-radius:50%;background:var(--em);display:inline-block;box-shadow:0 0 10px var(--em);margin-right:7px;animation:pulse 2.8s infinite}@keyframes pulse{50%{opacity:.35}}
@@ -117,8 +117,8 @@ footer{margin-top:26px;font-family:var(--mono);font-size:10.5px;letter-spacing:.
 #vbody{display:none;text-align:left}.vault.open #auth{display:none}.vault.open #vbody{display:block;animation:in .5s both}.vault.open{border-color:var(--em2)}
 .q{font-family:var(--mono);font-size:13px}.q .row{display:flex;justify-content:space-between;align-items:center;gap:12px;padding:12px 2px;border-top:1px solid var(--line2);color:var(--dim)}.q .row:first-child{border-top:0}.q b{color:var(--ink);font-weight:500}.q .acts{display:flex;gap:7px;flex-shrink:0}.q .row.done{opacity:.45}.q .row.done .acts{display:none}.q .vd{display:none;color:var(--em);font-size:11px;letter-spacing:.1em;text-transform:uppercase}.q .row.done .vd{display:inline}
 /* terminal + palette */
-.term{position:fixed;left:0;right:0;bottom:0;z-index:100;background:rgba(5,6,6,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line)}
-.term .in{max-width:1180px;margin:0 auto;padding:10px 20px 13px}#tout{font-family:var(--mono);font-size:12.5px;line-height:1.7;color:var(--dim);max-height:104px;overflow-y:auto;margin-bottom:7px}#tout:empty{display:none}#tout .cmd{color:var(--ink)}#tout .cmd:before{content:"❯ ";color:var(--em)}#tout b{color:var(--em);font-weight:500}
+.term{position:fixed;left:0;right:0;bottom:0;z-index:100;padding-bottom:env(safe-area-inset-bottom);background:rgba(5,6,6,.94);backdrop-filter:blur(12px);border-top:1px solid var(--line)}
+.term .in{max-width:1180px;margin:0 auto;padding:10px 20px 13px}#tout{font-family:var(--mono);font-size:12.5px;line-height:1.7;color:var(--dim);max-height:calc(3 * 1.7em);overflow-y:auto;overscroll-behavior:contain;margin-bottom:7px}#tout:empty{display:none}#tout .cmd{color:var(--ink)}#tout .cmd:before{content:"❯ ";color:var(--em)}#tout b{color:var(--em);font-weight:500}
 .trow{display:flex;align-items:center;gap:10px}.trow .pr{color:var(--em);font-family:var(--mono)}#tin{flex:1;background:transparent;border:0;outline:none;color:var(--ink);font-family:var(--mono);font-size:14px;padding:8px 0;min-height:2.25rem}#tin::placeholder{color:var(--faint)}
 .kbd{font-family:var(--mono);font-size:11px;color:var(--faint);border:1px solid var(--line);border-bottom-width:2px;padding:4px 8px;border-radius:4px;background:var(--panel)}button.kbd:hover{color:var(--em)}
 #pal{position:fixed;inset:0;z-index:150;display:none;background:rgba(3,4,4,.75);backdrop-filter:blur(5px);align-items:flex-start;justify-content:center;padding:12vh 16px}#pal.open{display:flex}
@@ -232,5 +232,5 @@ footer{margin-top:26px;font-family:var(--mono);font-size:10.5px;letter-spacing:.
 
 <div id="pal" role="dialog" aria-modal="true" aria-label="Commands"><div class="pbox"><input id="pin" autocomplete="off" spellcheck="false" placeholder="Command…" aria-label="Search commands"/><div class="plist" id="plist"></div><div class="pfoot"><span>↑↓</span><span>↵ run</span><span>esc</span></div></div></div>
 
-<script src="./cockpit.js?v=alfred-search-11" defer></script>
+<script src="./cockpit.js?v=alfred-bar-12" defer></script>
 </body></html>
