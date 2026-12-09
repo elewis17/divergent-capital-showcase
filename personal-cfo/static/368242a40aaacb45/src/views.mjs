@@ -2,6 +2,7 @@ import { assumptions, countedSpending, loans, monthLabel, mortgageSavingsProgres
 import { payoffMonthLabel, payoffProjection, payoffTimeline } from '../assets/payoff.mjs';
 import { alfredHome } from './environment.mjs';
 import { formatMoney, formatMonthly, formatPercent } from './format.mjs';
+import { masterDataTotals } from './master-data.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
@@ -204,6 +205,20 @@ function recordedBudget(position) {
     ['Recorded unrestricted cash', position?.recordedCash]
   ].filter(([, value]) => value != null);
   return pairs.length ? summary(pairs.map(([label, value]) => [label, money(value)])) : '';
+}
+
+function estimatedRentalCoverage(data, position, masterData) {
+  if (!Array.isArray(masterData?.sections)) return null;
+  const { monthlyRentalNetEstimate, monthlyPrincipalInterest } = masterDataTotals(masterData);
+  if (monthlyRentalNetEstimate == null) return null;
+
+  const mortgageInBudget = countedSpending(data.spending).some(row => row.includesPrimaryMortgage);
+  const noMortgage = data.homeDebt === null || data.homeDebt?.balance === 0;
+  const mortgage = mortgageInBudget || noMortgage ? 0 : data.homeDebt?.payment ?? monthlyPrincipalInterest;
+  const budget = Number.isFinite(position?.monthlyBudget) && Number.isFinite(mortgage) && mortgage >= 0
+    ? position.monthlyBudget + mortgage : null;
+  const coverage = budget > 0 ? Math.max(0, monthlyRentalNetEstimate) / budget : null;
+  return { rent: monthlyRentalNetEstimate, budget, coverage, mortgage };
 }
 
 function plannedSavings(data) {
@@ -435,11 +450,16 @@ export function masterDataPage(records, totals, token, saved = false) {
 
 export function cockpit({ data, baseline, alternatives = [], change, masterData }, token) {
   const current = baseline.current;
+  const estimate = current ? null : estimatedRentalCoverage(data, baseline.position, masterData);
+  const coverage = current?.coverage ?? estimate?.coverage;
   const traces = traceViews(data.asOf);
   const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });
   const best = alternatives.find(({ result }) => result.status === 'Costed' && result.alternative.durable != null && baseline.durable != null && result.alternative.durable < baseline.durable);
   const timing = best ? Object.fromEntries(types)[best.type] : '';
   const coverageText = current ? `<p class="coverage-lead"><b>${e(money(current.sustainable))}</b> <span class="muted">of</span> <b>${e(money(current.normalizedSpending))}</b> <span class="muted">covered each month</span> ${chip('forecast')}</p>`
+    : estimate ? `<p class="coverage-lead"><b>${e(money(estimate.rent))}</b> <span class="muted">net rent per month</span> ${chip('estimate')}</p>
+      <p class="muted">From <a href="/master-data">Master Data</a>${masterData.effectiveDate ? ` · ${e(masterData.effectiveDate)}` : ''}.
+      ${estimate.coverage == null ? 'Coverage needs a complete household budget.' : `Household costs used for coverage: ${e(money(estimate.budget))}/month${estimate.mortgage > 0 ? ', including primary mortgage principal and interest' : ''}.`}</p>`
     : '<p class="coverage-lead"><b>Recorded household budget</b></p><p class="muted">Investment coverage needs verified rental cash flow and investment income.</p>';
   const position = current ? summary([
     ['Rentals (distributable)', figure('Rental cash flow', current.rentalCash, 'Rent less expenses, escrow, debt service, reserves, capital expenditures, and income taxes.')],
@@ -458,7 +478,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
   return layout('Cockpit', `${changeBanner(change)}${confidenceLink(baseline, data)}
   <div class="cockpit-hero">${heroBackdrop}<div class="hero-in">
     <section class="hero-section" id="coverage" aria-label="Current financial position">${question(1, 'Where am I now?')}
-      ${Number.isFinite(current?.coverage) ? `<div class="coverage">${ring(current.coverage)}<div>${coverageText}${position}</div></div>` : `<div>${coverageText}${position}</div>`}
+      ${Number.isFinite(coverage) ? `<div class="coverage">${ring(coverage, estimate ? 'Rental coverage' : 'Coverage')}<div>${coverageText}${position}</div></div>` : `<div>${coverageText}${position}</div>`}
       <div class="actions">${button('See Money Flow →', '/money-flow')}${button('Review the inputs →', '/inputs', 'ghost')}</div>
     </section>
     <section class="hero-section" id="durable-date">${question(2, 'When can investments durably support my family?')}
