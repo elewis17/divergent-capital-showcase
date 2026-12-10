@@ -1,0 +1,57 @@
+/* dc-tokens v1.0.0 — canonical: elewis17/ai-company-os company/design_tokens.css */
+/*
+  Shared design tokens for every Divergent Capital app.
+  Rules for using them live in company/design_system.md (DS-G, DS-TH, DS-A).
+
+  - Vendor a plain copy into the app. Keep this header line exactly as is;
+    tools/design-check reads the version from it.
+  - Apps may add their own tokens. Never redefine a --dc-* name.
+  - Dark is the default. Light only applies when the app ships both themes
+    and sets data-theme="light" on <html> (DS-TH1, DS-TH5).
+  - Semver: patch = value tweak, minor = new token, major = rename or removal.
+  - Every text/background pair is measured in design_system.md (DS-A1).
+*/
+
+:root,
+[data-theme="dark"] {
+  color-scheme: dark;
+
+  /* Color */
+  --dc-bg: #050606;        /* Alfred --bg */
+  --dc-surface: #101613;   /* CFO --surface */
+  --dc-text: #f2f5f2;      /* CFO --text */
+  --dc-muted: #9aa79e;     /* CFO --muted */
+  --dc-accent: #3ddc97;    /* CFO and Alfred emerald */
+  --dc-gold: #c9a86a;      /* CFO --gold */
+  --dc-attention: #e0a83e; /* Alfred --amber; needs-action states (DS-V1) */
+  --dc-danger: #e07a6b;    /* CFO --danger */
+
+  /* Spacing */
+  --dc-space-1: 4px;
+  --dc-space-2: 8px;
+  --dc-space-3: 12px;
+  --dc-space-4: 16px;
+  --dc-space-5: 24px;
+  --dc-space-6: 32px;
+
+  /* Sizes */
+  --dc-target: 44px;       /* minimum tap target (DS-A2) */
+  --dc-bar-height: 58px;   /* mobile bottom nav, not counting the safe area (CFO today: 4 + 48 + 5 + 1px border). Apps with no bottom bar just don't use --dc-bar-clearance. */
+  --dc-bar-clearance: calc(var(--dc-bar-height) + env(safe-area-inset-bottom, 0px)); /* DS-N4 */
+
+  /* Type: app chrome and numbers only. Display fonts stay per product. */
+  --dc-font-ui: system-ui, -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+}
+
+[data-theme="light"] {
+  color-scheme: light;
+
+  --dc-bg: #f7f5ee;        /* Company paper */
+  --dc-surface: #ffffff;
+  --dc-text: #20251f;      /* Company ink */
+  --dc-muted: #50564b;     /* Company --muted */
+  --dc-accent: #127a4f;    /* darker emerald, same hue family as #3ddc97 */
+  --dc-gold: #8a6a2c;      /* darkened gold */
+  --dc-attention: #9c5700; /* deep amber, kept apart from gold */
+  --dc-danger: #b2412f;    /* darkened CFO danger */
+}

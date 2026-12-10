@@ -1,0 +1,44 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="robots" content="noindex, nofollow">
+<meta name="referrer" content="no-referrer">
+<meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self' https://cdn.jsdelivr.net; style-src 'self' 'unsafe-inline'; connect-src https://yndickmijniiyvnpyljm.supabase.co; form-action 'none'; base-uri 'none'">
+<title>Divergent Capital — approve access</title>
+<link rel="stylesheet" href="../design_tokens.css">
+<style>
+  body { margin: 0; min-height: 100vh; background: var(--dc-bg); color: var(--dc-text); font: 16px/1.5 var(--dc-font-ui); display: grid; place-items: center; }
+  main { width: min(440px, 100% - 2 * var(--dc-space-4)); background: var(--dc-surface); border-radius: 14px; padding: var(--dc-space-5); }
+  h1 { font-size: 22px; margin: 0 0 var(--dc-space-3); }
+  p, li { color: var(--dc-muted); margin: 0 0 var(--dc-space-3); }
+  strong { color: var(--dc-text); }
+  ul { padding-left: var(--dc-space-5); }
+  .row { display: flex; gap: var(--dc-space-3); margin-top: var(--dc-space-5); }
+  button { flex: 1; min-height: var(--dc-target); border-radius: 10px; font: 600 16px var(--dc-font-ui); cursor: pointer; border: 1px solid var(--dc-muted); background: transparent; color: var(--dc-text); }
+  button.primary { background: var(--dc-accent); border-color: var(--dc-accent); color: #050606; }
+  button:disabled { opacity: .5; cursor: default; }
+  .error { color: var(--dc-danger); }
+  [hidden] { display: none !important; }
+</style>
+</head>
+<body>
+<main aria-live="polite">
+  <h1 id="title">Approve access</h1>
+  <p id="status">Loading…</p>
+  <section id="signin" hidden>
+    <p>Sign in with the same Google account you use for Personal CFO and DealStack to continue.</p>
+    <div class="row"><button class="primary" id="google">Sign in with Google</button></div>
+  </section>
+  <section id="consent" hidden>
+    <p><strong id="client"></strong> wants to connect to your Divergent Capital account as <strong id="who"></strong>.</p>
+    <p>It can only use the tools of the app you connected it to, and only with your own data.</p>
+    <p>After you approve, you'll go back to <strong id="host"></strong>. Only approve if you just started this from Claude or another app you trust.</p>
+    <div class="row"><button id="deny">Deny</button><button class="primary" id="approve">Approve</button></div>
+  </section>
+</main>
+<script src="https://cdn.jsdelivr.net/npm/@supabase/supabase-js@2.120.0/dist/umd/supabase.js" integrity="sha384-52qrr4g2otI6DO3GY9aVkrMvpcIQmZsUFXzMF3SqV/x7cWDxfdXmNBaNj1lio1MV" crossorigin="anonymous"></script>
+<script src="consent.js"></script>
+</body>
+</html>
