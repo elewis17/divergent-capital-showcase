@@ -54,8 +54,8 @@ export function reviewData(state) {
   const data = structuredClone(sample);
   if (state === 'verification') data.basis.cash = { kind: 'estimate', source: 'Fictional estimate', asOf: data.asOf + '-01', reviewRequired: true };
   if (state === 'missing') {
-    delete data.cash;
-    delete data.basis.cash;
+    delete data.w2;
+    delete data.basis.w2;
   }
   if (state === 'disconnected') {
     data.rentalStatus = 'stale';

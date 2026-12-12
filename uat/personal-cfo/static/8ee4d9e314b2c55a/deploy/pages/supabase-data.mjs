@@ -5,12 +5,13 @@
 // Rules carried over from the Sites Worker:
 // - Saves are revision-checked. A save based on stale data changes nothing and says so.
 // - A prepared import is claimed once, only into an empty record.
-// - Master Data edits never touch the forecast inputs.
+// - Master Data edits never touch the saved forecast inputs. Blank Inputs fields are filled from
+//   Master Data when the data is read (#95), so saved Inputs always win.
 // - Without a DealStack connection, rentals show as unavailable (or the last snapshot for the
 //   same month, marked stale).
 import { readDealStack } from '../../src/dealstack.mjs';
 import { decisionTypes, evaluate } from '../../src/engine.mjs';
-import { applyMasterDataEdit } from '../../src/master-data.mjs';
+import { applyMasterDataEdit, fillFromMasterData, withoutMasterDataFills } from '../../src/master-data.mjs';
 import { compareChanges, inputData } from '../../src/owner-data.mjs';
 import { decisionSet, normalizeDecision, normalizeInputs } from '../../src/records.mjs';
 
@@ -83,19 +84,23 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
     const inputs = record?.inputs ?? {};
     return !inputs.asOf && activeDraft?.settings?.asOf ? { ...inputs, asOf: activeDraft.settings.asOf } : inputs;
   };
+  // The month to read DealStack for. Falls back to Master Data's start month (#95); data() fills the
+  // same month from Master Data and lists it as an estimate.
+  const startMonth = () => saved().inputs.asOf || fillFromMasterData({}, master?.records).asOf;
   const saved = () => ({ inputs: savedInputs(), decision: record?.decision ?? null,
     change: record?.change_summary ?? null, lastSnapshot: record?.dealstack_snapshot ?? null });
   const snapshot = () => {
     if (!live) return fixtures.rental ?? unavailable;
-    const { inputs, lastSnapshot } = saved();
-    const fetched = rentalSnapshot && rentalSnapshot.asOf === inputs.asOf ? rentalSnapshot.result : null;
+    const { lastSnapshot } = saved();
+    const asOf = startMonth();
+    const fetched = rentalSnapshot && rentalSnapshot.asOf === asOf ? rentalSnapshot.result : null;
     if (fetched && fetched.rentalStatus !== 'unavailable') return fetched;
-    return lastSnapshot && lastSnapshot.asOf === inputs.asOf && lastSnapshot.snapshot?.properties
+    return lastSnapshot && lastSnapshot.asOf === asOf && lastSnapshot.snapshot?.properties
       ? { ...unavailable, rentalStatus: 'stale', lastRentalSnapshot: lastSnapshot.snapshot.snapshotAsOf, properties: lastSnapshot.snapshot.properties }
       : fetched ?? unavailable;
   };
   const data = review => review && fixtures.reviewData ? fixtures.reviewData(review)
-    : { ...inputData(saved().inputs, snapshot(), live, activeDraft, sample), homePurchase };
+    : { ...fillFromMasterData(inputData(saved().inputs, snapshot(), live, activeDraft, sample), master?.records), homePurchase };
 
   return {
     async load() {
@@ -118,12 +123,12 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
       }
       const inputs = saved().inputs;
       rentalSnapshot = live && ownerId ? {
-        asOf: inputs.asOf,
+        asOf: startMonth(),
         result: await readDealStack({
           dealStackUrl: supabaseUrl, dealStackKey: anonKey,
           dealStackWebOrigin: 'https://divergentcapitalllc.com', dealStackBasePath: '/dealstack/',
           dealStackMaxAgeDays: inputs.maxAgeDays ?? activeDraft?.settings?.maxAgeDays,
-        }, { id: ownerId, accessToken }, inputs.asOf, request),
+        }, { id: ownerId, accessToken }, startMonth(), request),
       } : undefined;
       return this;
     },
@@ -136,10 +141,11 @@ export function createSupabaseData({ supabaseUrl, anonKey, prefix, accessToken, 
 
     async saveInputs(form) {
       const before = data();
-      const next = normalizeInputs(form, before);
+      const next = withoutMasterDataFills(normalizeInputs(form, before), before);
       const nextSnapshot = live && next.asOf !== saved().inputs.asOf ? unavailable : snapshot();
       const change = compareChanges(evaluate(before).baseline,
-        evaluate(inputData(next, nextSnapshot, live, activeDraft, sample)).baseline, next.asOf, before.asOf);
+        evaluate(fillFromMasterData(inputData(next, nextSnapshot, live, activeDraft, sample), master?.records)).baseline,
+        next.asOf || startMonth(), before.asOf);
       const updated = await write('owner_records', record, { inputs: next, change_summary: change && JSON.parse(change) });
       if (!updated) return staleMessage;
       record = updated;

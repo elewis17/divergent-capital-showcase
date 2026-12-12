@@ -54,11 +54,136 @@ function debtPayment(debt, balance, month) {
   return { principal: payment - interest, interest };
 }
 
-export function confidence(data) {
-  const issues = [];
+const assumedZero = 'Assumed $0 until the ledger fills it';
+const assumedRate = 'Assumed 0% until the ledger fills it';
+
+// Gaps never hide the report (#93). Anything the forecast can run without is filled in (money as $0,
+// growth as 0%) and listed for review instead of blocking. Only the start month, horizon, take-home
+// income and spending total, plus values that contradict each other, still stop the forecast.
+export function fillGaps(raw) {
+  const gaps = [];
+  const flag = (label, reason = assumedZero, href = '/inputs') => gaps.push({ label, href, reason, assumed: true });
+  const data = { ...raw };
+  const fill = (key, label, valid, value, reason, href) => {
+    if (!valid(raw[key])) { data[key] = value; flag(label, reason, href); }
+  };
+  fill('maxAgeDays', 'Verification age limit', v => Number.isInteger(v) && v > 0, 45, 'Assumed 45 days until set', '/inputs#assumptions');
+  fill('irregular', 'Annual irregular expenses', amount, 0);
+  fill('irregularMonth', 'Irregular expense schedule', v => Number.isInteger(v) && v >= 0 && v <= 12, 0, 'Assumed spread evenly until set');
+  fill('cash', 'Cash and liquidity', amount, 0);
+  // Fill only the missing amount, so a known target still holds back cash when its balance is blank.
+  let reserveGap = !Array.isArray(raw.reserves);
+  data.reserves = (Array.isArray(raw.reserves) ? raw.reserves : []).filter(r => r && typeof r === 'object').map(r => {
+    const reserve = { ...r };
+    if (!(typeof r.name === 'string' && r.name.trim())) { reserve.name = 'Unnamed reserve'; reserveGap = true; }
+    for (const key of ['balance', 'target']) if (!amount(r[key])) { reserve[key] = 0; reserveGap = true; }
+    return reserve;
+  });
+  if (reserveGap || data.reserves.length !== raw.reserves.length) flag('Required reserve balances and targets');
+  if (raw.emergencyReserveMonths && !data.reserves.some(isEmergency)) {
+    data.reserves = [...data.reserves, { name: 'Emergency', kind: 'emergency', balance: 0, target: 0 }];
+    flag('Emergency reserve balance');
+  }
+  if (!(raw.homeDebt === null || validDebt(raw.homeDebt))) {
+    data.homeDebt = null;
+    flag('Primary residence mortgage balance, rate and payoff or confirmed none', 'Left out until the balance, rate and payment are filled', '/inputs#mortgage');
+  }
+  if (countedSpending(raw.spending).some(row => row.includesPrimaryMortgage)) {
+    data.homeDebt = null;
+    flag('Split the full primary mortgage payment before using the loan schedule',
+      'The full payment in spending is used and the loan schedule is left out, so it isn’t counted twice', '/inputs#spending');
+  }
+  data.accounts = Array.isArray(raw.accounts) ? raw.accounts.map(a => {
+    const account = { ...a };
+    const set = (key, label, valid, reason = assumedZero) => {
+      if (!valid(a[key])) { account[key] = 0; flag(`${a.name} ${label}`, reason); }
+    };
+    set('balance', 'balance', amount);
+    set('taxRate', 'tax treatment', percent, assumedRate);
+    if (a.mode === 'distribution') set('distribution', 'distributions', amount);
+    else if (!(a.mode === 'draw' && percent(a.drawRate))) {
+      Object.assign(account, a.mode === 'draw' ? { drawRate: 0 } : { mode: 'distribution', distribution: 0 });
+      flag(`${a.name} planned draw rate`, assumedRate);
+    }
+    set('annualReturn', 'expected return', rate, assumedRate);
+    return account;
+  }) : [];
+  if (!Array.isArray(raw.accounts)) flag('Investment accounts');
+  if (!(amount(raw.contribution) && (!raw.contribution || data.accounts.some(a => a.id === raw.contributionAccount)))) {
+    data.contribution = 0;
+    flag('Monthly contribution');
+  }
+  if (!(['connected', 'stale'].includes(raw.rentalStatus) && Array.isArray(raw.properties))) {
+    data.properties = [];
+    flag('DealStack rental snapshot', (raw.rentalIssue ? raw.rentalIssue.replace(/\.?$/, '. ') : '') + 'Rentals are left out until a snapshot arrives.', '/inputs#dealstack');
+  }
+  data.properties = data.properties.flatMap(p => {
+    const href = p.href || '/inputs';
+    const property = { ...p };
+    const set = (key, label, valid = amount, reason = assumedZero) => {
+      if (!valid(p[key])) { property[key] = 0; flag(`${p.name} ${label}`, reason, href); }
+    };
+    if (p.purchaseMonth != null && !monthIndex(p.purchaseMonth)) {
+      flag(`${p.name} acquisition month`, 'Left out until the acquisition month is set', href);
+      return [];
+    }
+    for (const key of ['rent', 'expenses', 'escrow', 'capex', 'reserve', 'tax']) set(key, key);
+    set('reserveBalance', 'reserve balance');
+    set('reserveTarget', 'reserve target');
+    if (!rate(p.rentGrowth) || !rate(p.expenseGrowth)) {
+      Object.assign(property, { rentGrowth: rate(p.rentGrowth) ? p.rentGrowth : 0, expenseGrowth: rate(p.expenseGrowth) ? p.expenseGrowth : 0 });
+      flag(`${p.name} rental and expense growth`, assumedRate, href);
+    }
+    const mortgageLabel = `${p.name} mortgage balance, rate and payoff or confirmed none`;
+    const loanReason = 'Left out until DealStack sends the loan balance, rate and payoff';
+    if (Array.isArray(p.mortgages)) {
+      const ids = new Set();
+      property.mortgages = p.mortgages.filter(loan => validDebt(loan) && typeof loan.id === 'string' && !ids.has(loan.id) && ids.add(loan.id));
+      if (property.mortgages.length !== p.mortgages.length) flag(mortgageLabel, loanReason, href);
+    } else if (!(p.mortgage === null || validDebt(p.mortgage))) {
+      property.mortgage = null;
+      flag(mortgageLabel, loanReason, href);
+    }
+    if (p.sale != null) {
+      if (!amount(p.sale.price) || !monthIndex(p.sale.month)) {
+        property.sale = null;
+        flag(`${p.name} scheduled sale amount and month`, 'Sale left out until the amount and month are set', href);
+      } else {
+        property.sale = { ...p.sale };
+        for (const [key, label] of [['tax', 'scheduled sale tax'], ['cost', 'scheduled sale transaction costs']]) {
+          if (!amount(p.sale[key])) { property.sale[key] = 0; flag(`${p.name} ${label}`, assumedZero, href); }
+        }
+      }
+    }
+    return [property];
+  });
+  let missingRates = 0;
+  data.assumptions = Object.fromEntries(scenarios.map(name => [name, Object.fromEntries(assumptions.map(key => {
+    const value = raw.assumptions?.[name]?.[key];
+    if (rate(value)) return [key, value];
+    missingRates++;
+    return [key, 0];
+  }))]));
+  if (missingRates) flag('Forecast scenario rates', `${missingRates} of ${scenarios.length * assumptions.length} assumed 0% until set`, '/inputs#assumptions');
+  const validEvents = Array.isArray(raw.events) ? raw.events.filter(e => validEvent(e) &&
+    (['obligation', 'spending'].includes(e.type) || data.properties.some(p => p.id === e.propertyId))) : [];
+  if (!Array.isArray(raw.events) || validEvents.length !== raw.events.length) {
+    flag('Known events', 'Incomplete events are left out until they’re fixed', '/inputs#events');
+  }
+  data.events = validEvents;
+  return { data, gaps };
+}
+
+export function confidence(raw) {
+  const { data, gaps } = fillGaps(raw);
+  // Values filled from another record (Master Data, #95) are listed as estimates instead of re-checked.
+  const estimates = (Array.isArray(raw.estimated) ? raw.estimated : []).filter(note => !gaps.some(gap => gap.label === note.label));
+  const assumed = new Set([...gaps, ...estimates].map(item => item.label));
+  const issues = [...gaps, ...estimates];
   const critical = (path, label, valid, source = data, href = '/inputs') => {
     const record = source.basis?.[path];
     const evidenceAge = (Date.parse(data.asOf + '-01') - Date.parse(record?.asOf)) / 86400000;
+    if (assumed.has(label)) return;
     if (!valid) issues.push({ label, href, reason: 'Missing or invalid', missing: true });
     else if (!record || !['actual', 'estimate'].includes(record.kind) || typeof record.source !== 'string' || !record.source.trim()) {
       issues.push({ label, href, reason: 'Needs source verification' });
@@ -71,7 +196,7 @@ export function confidence(data) {
     }
   };
   const needed = (label, valid, reason = 'Missing or invalid') => {
-    if (!valid) issues.push({ label, href: '/inputs', reason, missing: true });
+    if (!valid && !assumed.has(label)) issues.push({ label, href: '/inputs', reason, missing: true });
   };
   needed('Forecast start month', validMonth(data.asOf));
   needed('Verification age limit', Number.isInteger(data.maxAgeDays) && data.maxAgeDays > 0);
@@ -87,9 +212,6 @@ export function confidence(data) {
   needed('Irregular expense schedule', Number.isInteger(data.irregularMonth) && data.irregularMonth >= 0 && data.irregularMonth <= 12);
   critical('homeDebt', 'Primary residence mortgage balance, rate and payoff or confirmed none',
     data.homeDebt === null || validDebt(data.homeDebt));
-  if (countedSpending(data.spending).some(row => row.includesPrimaryMortgage)) {
-    needed('Split the full primary mortgage payment before using the loan schedule', false);
-  }
   if (data.emergencyReserveMonths) {
     needed('Emergency reserve balance', data.reserves?.some(isEmergency));
     if (countedSpending(data.spending).some(row => row.classification === 'escrow-duplicate')) {
@@ -97,10 +219,15 @@ export function confidence(data) {
     }
   }
   needed('Investment accounts', Array.isArray(data.accounts));
-  if (data.rentalStatus === 'stale' && Array.isArray(data.properties)) {
+  if (assumed.has('DealStack rental snapshot')) {
+    // No snapshot: rentals are left out and the gap is already listed.
+  } else if (data.rentalStatus === 'stale' && Array.isArray(data.properties)) {
     issues.push({ label: 'DealStack rental snapshot', href: '/inputs#dealstack', reason: data.rentalIssue || 'Stale snapshot needs verification.' });
   } else {
     needed('DealStack rental snapshot', data.rentalStatus === 'connected' && Array.isArray(data.properties), data.rentalIssue);
+  }
+  if (data.rentalNotice && Array.isArray(data.properties) && ['connected', 'stale'].includes(data.rentalStatus)) {
+    issues.push({ label: 'DealStack rental snapshot', href: '/inputs#dealstack', reason: data.rentalNotice });
   }
   for (const a of data.accounts ?? []) {
     const prefix = `accounts.${a.id}.`;
@@ -141,7 +268,9 @@ export function confidence(data) {
     (['obligation', 'spending'].includes(e.type) || data.properties?.some(p => p.id === e.propertyId))));
   const lastEvent = Math.max(-1, data.homeDebt?.payoffMonth ?? -1, ...(data.events ?? []).map(e => e.month ?? -1),
     ...(data.properties ?? []).flatMap(p => [...loans(p).map(l => l?.payoffMonth ?? -1), p.sale?.month ?? -1, p.purchaseMonth ?? -1]));
-  if (finite(data.horizon) && data.horizon <= lastEvent) needed('Horizon through the last scheduled event', false);
+  if (finite(data.horizon) && data.horizon <= lastEvent) {
+    issues.push({ label: 'Horizon through the last scheduled event', href: '/inputs#assumptions', reason: 'Events after the horizon are left out of the forecast' });
+  }
   return { status: issues.some(i => i.missing) ? 'Not yet credible' : issues.length ? 'Needs verification' : 'Ready', issues };
 }
 function validMonth(v) { return typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v); }
@@ -276,7 +405,7 @@ function timeline(data, name, start, initialState, employed, compare) {
   return rows;
 }
 
-function calculate(data, check, compare) {
+function positionOf(data) {
   const position = {
     recordedSpending: validSpending(data.spending) ? sum(countedSpending(data.spending).map(row => row.amount)) : null,
     recordedCash: amount(data.cash) ? data.cash : null,
@@ -291,6 +420,11 @@ function calculate(data, check, compare) {
       position.remainingAfterTransfer = position.employmentIncome - position.monthlyBudget - position.savingsTransfer;
     }
   }
+  return position;
+}
+
+function calculate(data, check, compare, recorded = data) {
+  const position = positionOf(recorded);
   if (check.status === 'Not yet credible') {
     return { confidence: check, position, current: null, forecasts: {}, first: null, durable: null };
   }
@@ -316,14 +450,15 @@ function calculate(data, check, compare) {
         constraintMonth = failed.month;
       }
     }
-    return [name, { first, durable: check.status === 'Ready' ? durable : null, constraint, constraintMonth,
+    return [name, { first, durable, constraint, constraintMonth,
       ...(name === 'conservative' ? { provisional: durable } : {}) }];
   }));
   const { durable, constraint } = scenarioDates.conservative;
   const first = scenarioDates.base.first;
   const current = base[0];
   const normalizedSpending = current.regular + data.irregular / 12 + current.home.principal + current.home.interest;
-  return { confidence: check, position, forecasts, scenarioDates, first, durable: check.status === 'Ready' ? durable : null, constraint,
+  // 'Needs verification' still gets a date (#94). It's provisional: some inputs are assumed or unconfirmed.
+  return { confidence: check, position, forecasts, scenarioDates, first, durable, provisional: check.status !== 'Ready', constraint,
     current: { ...current, normalizedSpending, coverage: normalizedSpending > 0 ? current.sustainable / normalizedSpending : null,
       gap: Math.max(0, normalizedSpending - current.sustainable),
       annualGap: Math.max(0, normalizedSpending - current.sustainable) * 12,
@@ -331,9 +466,10 @@ function calculate(data, check, compare) {
       reinvestment: Math.max(0, current.w2 + current.sustainable - normalizedSpending - current.obligations - current.contribution) } };
 }
 
-export function evaluate(data, decision, saved = []) {
-  const check = confidence(data);
-  const baseline = calculate(data, check);
+export function evaluate(raw, decision, saved = []) {
+  const check = confidence(raw);
+  const data = fillGaps(raw).data;
+  const baseline = calculate(data, check, undefined, raw);
   const alternatives = saved.map(input => ({ type: input.type, result: compareDecision(data, baseline, input) }));
   alternatives.sort((a, b) => {
     const left = a.result.alternative?.durable ?? Infinity;

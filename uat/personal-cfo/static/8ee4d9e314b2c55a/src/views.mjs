@@ -78,10 +78,13 @@ const date = (asOf, month) => month == null || !asOf ? 'Date pending' : new Intl
   month: 'long', year: 'numeric', timeZone: 'UTC'
 }).format(new Date(monthLabel(asOf, month) + '-01T00:00:00Z'));
 const chip = kind => kind && basisLabels[kind] ? `<span class="chip ${kind}">${basisLabels[kind]}</span>` : '';
+// A date built on assumed or unconfirmed inputs (#94). Links to the list of what's assumed.
+const provisionalChip = state => state?.durable != null && state.confidence?.status === 'Needs verification'
+  ? '<a class="chip estimate" href="/confidence">Provisional · based on assumed values</a>' : '';
 const button = (text, href, tone = '') => `<a class="btn ${tone}" href="${e(href)}">${e(text)}</a>`;
 const statusText = {
   Ready: 'Every critical input is verified and current.',
-  'Needs verification': 'Figures exist, but some are not confirmed yet. No exact durable date is shown.',
+  'Needs verification': 'Figures exist, but some are assumed or not confirmed yet. Dates are provisional until they are.',
   'Not yet credible': 'Critical information is missing. No date is shown.'
 };
 const confidenceLink = (baseline, data) => `<a class="confidence-bar" data-status="${e(baseline.confidence.status)}" href="/confidence">
@@ -124,7 +127,8 @@ export function dates(result, asOf) {
   return [
     ['First crossing · forecast' + (result.confidence.status === 'Ready' ? '' : ' (unverified)'),
       result.first != null && asOf ? monthLabel(asOf, result.first) : result.confidence.status === 'Ready' ? 'Not reached in forecast' : 'Pending forecast inputs'],
-    ['Durable independence · forecast', result.durable != null ? monthLabel(asOf, result.durable)
+    ['Durable independence · forecast' + (result.durable != null && result.confidence?.status === 'Needs verification' ? ' (provisional)' : ''),
+      result.durable != null ? monthLabel(asOf, result.durable)
       : result.confidence.status === 'Ready' ? 'No durable date in this forecast' : 'Pending verification']
   ];
 }
@@ -461,7 +465,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
   const coverage = current?.coverage ?? estimate?.coverage;
   const traces = traceViews(data.asOf);
   const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });
-  const best = alternatives.find(({ result }) => result.status === 'Costed' && result.alternative.durable != null && baseline.durable != null && result.alternative.durable < baseline.durable);
+  const best = baseline.confidence.status === 'Ready' && alternatives.find(({ result }) => result.status === 'Costed' && result.alternative.durable != null && baseline.durable != null && result.alternative.durable < baseline.durable);
   const timing = best ? Object.fromEntries(types)[best.type] : '';
   const coverageText = current ? `<p class="coverage-lead"><b>${e(money(current.sustainable))}</b> <span class="muted">of</span> <b>${e(money(current.normalizedSpending))}</b> <span class="muted">covered each month</span> ${chip('forecast')}</p>`
     : estimate ? `<p class="coverage-lead"><b>${e(money(estimate.rent))}</b> <span class="muted">net rent per month</span> ${chip('estimate')}</p>
@@ -493,7 +497,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
         <p class="date-context">Durable independence · forecast · Conservative scenario</p>
         ${statusHeadline(dateHeadline(baseline, data.asOf))}
         ${baseline.durable == null ? '' : dateTimeline(baseline, data.asOf, data.horizon)}
-        <p class="date-note">${baseline.durable == null ? '' : chip('forecast') + ' '} ${e(dateCopy)}</p>
+        <p class="date-note">${baseline.durable == null ? '' : chip('forecast') + ' ' + provisionalChip(baseline) + ' '} ${e(dateCopy)}</p>
         ${milestone(baseline, data.asOf, baseline.confidence.status === 'Ready')}
       </div>
       ${best ? `<div id="alternative-timeline" hidden>
@@ -525,7 +529,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
   <div class="dashboard-detail">
     ${baseline.forecasts.base ? `<section class="panel"><h2>Coverage over time</h2>${coverageChart(baseline.forecasts.base, baseline.scenarioDates.base)}
       ${button('View scenarios', '/forecast')}</section>` : durabilityHelp()}
-    ${baseline.confidence.issues.length ? `<section class="panel attention"><h2>Needs attention</h2><ul>${baseline.confidence.issues.map(x => `<li><a href="${e(x.href)}">${e(x.label)}</a><small>${e(x.reason)}</small></li>`).join('')}</ul></section>`
+    ${baseline.confidence.issues.length ? `<section class="panel attention"><h2>Needs attention</h2><ul>${baseline.confidence.issues.slice(0, 5).map(x => `<li><a href="${e(x.href)}">${e(x.label)}</a><small>${e(x.reason)}</small></li>`).join('')}</ul>${baseline.confidence.issues.length > 5 ? `<p class="muted"><a href="/confidence">${baseline.confidence.issues.length - 5} more in Data Confidence</a></p>` : ''}</section>`
       : `<section class="panel"><h2>Money Flow</h2><p class="muted">Trace investment cash flow through to household spending.</p>${button('Open Money Flow', '/money-flow')}</section>`}
   </div>${traces.sheets()}${guideLauncher(data.environment !== 'live')}`, token, '/', '', data.environment !== 'live');
 }
@@ -565,7 +569,7 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
   })]), true)}${button('Edit assumptions', '/inputs#assumptions')}</section>`;
   const datesCard = `<div class="forecast-dates">
     <div class="forecast-date">
-      <p class="date-context">Durable independence date ${state.durable != null ? chip('forecast') : ''}</p>
+      <p class="date-context">Durable independence date ${state.durable != null ? chip('forecast') + ' ' + provisionalChip(state) : ''}</p>
       ${statusHeadline(dateHeadline(state, data.asOf))}
     </div>
     <div class="forecast-date forecast-crossing">
@@ -597,7 +601,7 @@ const assumptionLabel = k => ({ rentGrowth: 'Rental growth', expenseGrowth: 'Exp
 export function confidenceScreen({ data, baseline }, token) {
   const groups = [
     ['Employment income', ['w2'], /employment income/i, '/inputs#income'],
-    ['Forecast assumptions', [], /forecast start|horizon|verification age|conservative|^base |optimistic|rental and expense growth/i, '/inputs#assumptions'],
+    ['Forecast assumptions', [], /forecast start|horizon|verification age|scenario|conservative|^base |optimistic|rental and expense growth/i, '/inputs#assumptions'],
     ['Rental snapshot', [], /dealstack rental snapshot/i, '/inputs#dealstack'],
     ['Household spending', ['spending', 'irregular'], /spending|irregular/i, '/inputs#spending'],
     ['Tax treatment', [], /tax/i, '/inputs#tax'],
@@ -618,7 +622,7 @@ export function confidenceScreen({ data, baseline }, token) {
         ...(label === 'Investments and contributions' ? (data.accounts ?? []).map(a => data.basis?.['accounts.' + a.id + '.distribution']) : [])].filter(Boolean);
       if (!issues.length && !evidence.length) return '';
       return `<section class="panel"><h2>${e(label)}</h2>
-        ${issues.length ? `<ul class="review-list">${issues.map(item => `<li><b>${item.missing ? 'Missing' : /stale/i.test(item.reason) ? 'Stale' : 'Needs verification'}</b><p>${e(item.label)} · ${e(item.reason)}</p>${button(item.href.startsWith('https://') ? 'Open in DealStack' : 'Review in Inputs', item.href === '/inputs' ? href : item.href)}</li>`).join('')}</ul>`
+        ${issues.length ? `<ul class="review-list">${issues.map(item => `<li><b>${item.missing ? 'Missing' : item.assumed ? 'Assumed' : item.estimated ? 'Estimate' : /stale/i.test(item.reason) ? 'Stale' : 'Needs verification'}</b><p>${e(item.label)} · ${e(item.reason)}</p>${button(item.href.startsWith('https://') ? 'Open in DealStack' : 'Review in Inputs', item.href === '/inputs' ? href : item.href)}</li>`).join('')}</ul>`
         : `<p>${e(basisLabels[evidence[0].kind] || 'Source recorded')}</p>${button('Review in Inputs', href)}`}
         ${evidence.length ? `<ul class="evidence">${evidence.map(r => `<li>${chip(r.kind)} ${e(r.source || 'No source recorded')} · ${e(r.asOf || 'No date recorded')}</li>`).join('')}</ul>` : ''}
       </section>`;
@@ -850,7 +854,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
   ${inputGroup('events', 'Scheduled events', list('events', data.events ?? [], (p, r) => editable(grid(select(p + '.type', 'Event type', r.type, eventTypes) +
     field(p + '.month', 'Month offset', r.month) + field(p + '.amount', 'Amount or signed step', r.amount) +
     select(p + '.propertyId', 'Property (for rental events)', r.propertyId, (data.properties ?? []).map(a => [a.id, a.name]))))))}
-  ${inputGroup('dealstack', 'DealStack', `<p>${e(data.rentalStatus === 'connected' ? 'Owner rental snapshot connected.' : data.rentalIssue || 'Owner rental snapshot unavailable.')}</p>
+  ${inputGroup('dealstack', 'DealStack', `<p>${e(data.rentalStatus === 'connected' ? 'Owner rental snapshot connected.' + (data.rentalNotice ? ' ' + data.rentalNotice + '.' : '') : data.rentalIssue || 'Owner rental snapshot unavailable.')}</p>
     ${data.canConnectDealStack ? button(data.rentalStatus === 'connected' ? 'Reconnect DealStack' : 'Connect DealStack', '/dealstack/connect') : ''}
     <ul>${(data.properties ?? []).map(p => `<li>${p.href ? button(p.name + ' · Open in DealStack', p.href) : e(p.name)}</li>`).join('')}</ul>`)}
   <div class="form-actions"><button class="btn primary">Save inputs</button><p data-form-status role="status"></p></div></form>`, token, '/inputs', 'Review household inputs and the evidence behind your forecast.', data.environment !== 'live');
