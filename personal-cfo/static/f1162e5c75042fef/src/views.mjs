@@ -193,6 +193,13 @@ function savingsSummary(plan, progress) {
   ]);
 }
 
+// Cockpit only: fold the budget rows away like 'Cash, reserves and reinvestment'.
+// The household-cost line above already carries the total.
+function cockpitBudget(position) {
+  const rows = recordedBudget(position);
+  return rows ? `<details class="coverage-detail"><summary>Budget details</summary>${rows}</details>` : '';
+}
+
 function recordedBudget(position) {
   const pairs = [
     ['Monthly take-home pay', position?.employmentIncome],
@@ -471,7 +478,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
     ['Available to reinvest', figure('Reinvestment capital', current.reinvestment, 'Cash flow left after spending and commitments.')],
     ['Required reserves', figure('Required reserves', current.totalReserveTarget, 'Household and occupied property reserve targets.')],
     ['Unrestricted cash', traces.control('Unrestricted cash', money(current.opening.cash), { basis: data.basis?.cash, href: '/inputs#cash' })]
-  ], true)}</details>` : recordedBudget(baseline.position);
+  ], true)}</details>` : cockpitBudget(baseline.position);
   const dateCopy = baseline.durable != null ? 'Passes the durability test through ' + date(data.asOf, data.horizon - 1) + '.'
     : baseline.confidence.status === 'Ready' ? 'Binding constraint · ' + (baseline.constraint ?? 'None identified.')
       : statusText[baseline.confidence.status];
