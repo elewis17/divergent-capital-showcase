@@ -308,3 +308,9 @@ main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
 .bank-preview details small { display: block; }
 .bank-preview-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 14px; }
 .bank-preview-actions .btn { min-height: 44px; }
+/* Merchant rules (#181) */
+.merchant-rules label, .bank-preview details label { display: grid; gap: 6px; margin-block: 8px; }
+.merchant-rules select, .merchant-rules input, .bank-preview details select { min-height: 44px; max-width: 100%; }
+.merchant-rule { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; border-top: 1px solid var(--border); padding-block: 6px; }
+.merchant-rule-add { display: grid; gap: 8px; margin-block: 12px; }
+.merchant-rules .btn { min-height: 44px; }

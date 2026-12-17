@@ -3,6 +3,7 @@
 // the dashboard or DealStack. "Save mapping" stores only which account goes where.
 import { EXCLUDE, mappingTargets, previewReconciliation, resolveMapping, suggestMapping } from '../../src/bank-reconcile.mjs';
 import { formatMoney } from '../../src/format.mjs';
+import { budgetFor, budgetNames, rowKey } from '../../src/merchant-rules.mjs';
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -13,11 +14,15 @@ const el = (tag, text, cls) => {
 const cash = n => n == null ? 'Unavailable' : formatMoney(n, { statement: true });
 const span = r => r ? (r.from === r.to ? r.from : `${r.from} to ${r.to}`) : 'None';
 
-export function mountBankPreview(host, data, feed, { saveMapping, sample = false } = {}) {
+export function mountBankPreview(host, data, feed, { saveMapping, saveBudgets, sample = false } = {}) {
   const saved = data.ledger?.bankAccountMap ?? {};
   const suggestions = suggestMapping(feed.accounts, data, saved);
   const targets = mappingTargets(data);
   const choices = sample ? { ...(sample.choices ?? {}) } : {};
+  const rules = data.ledger?.merchantRules ?? sample?.rules ?? {};
+  const overrides = { ...(data.ledger?.categoryOverrides ?? {}) };
+  const names = budgetNames(data);
+  let budgetsChanged = false;
   const panel = el('section', null, 'panel bank-preview');
   panel.setAttribute('aria-label', 'Bank reconciliation preview');
   const status = el('p');
@@ -84,6 +89,17 @@ export function mountBankPreview(host, data, feed, { saveMapping, sample = false
         const line = el('p', `${r.date} · ${r.accountName} · ${r.description ?? 'No description'} · ${cash(r.value)}${r.move ? ' · move' : ''}`);
         line.append(el('small', ' ' + r.reason, 'muted'));
         details.append(line);
+        if (key === 'excluded' || key === 'pending' || r.move) continue;
+        // Proposed budget (#181): your choice, then the merchant rule, otherwise review.
+        const b = budgetFor(r, { rules, overrides });
+        const label = el('label', b.budget ? `Budget · ${b.budget} (${b.source === 'override' ? 'your choice' : 'rule'})` : `Budget · uncategorized, ${b.reason.toLowerCase()}`, 'muted');
+        const pick = el('select');
+        pick.setAttribute('aria-label', `Budget for ${r.description ?? 'this transaction'} on ${r.date}`);
+        pick.append(new Option(b.source === 'rule' ? `Use rule · ${b.budget}` : 'Leave for review', ''));
+        for (const n of names) pick.append(new Option(n, n, false, overrides[rowKey(r)] === n));
+        pick.onchange = () => { if (pick.value) overrides[rowKey(r)] = pick.value; else delete overrides[rowKey(r)]; budgetsChanged = true; render(); };
+        label.append(pick);
+        details.append(label);
       }
       body.append(details);
     }
@@ -107,6 +123,18 @@ export function mountBankPreview(host, data, feed, { saveMapping, sample = false
       save.disabled = false;
     };
     actions.append(save);
+  }
+  if (saveBudgets && !sample) {
+    const keep = el('button', 'Save budget choices');
+    keep.type = 'button';
+    keep.className = 'btn';
+    keep.onclick = async () => {
+      if (!budgetsChanged) { status.textContent = 'No budget changes to save.'; return; }
+      keep.disabled = true;
+      status.textContent = (await saveBudgets({ ...overrides })) ? 'Could not save budget choices. Reload and try again.' : 'Budget choices saved. No balances changed.';
+      keep.disabled = false;
+    };
+    actions.append(keep);
   }
   const discard = el('button', 'Discard preview');
   discard.type = 'button';

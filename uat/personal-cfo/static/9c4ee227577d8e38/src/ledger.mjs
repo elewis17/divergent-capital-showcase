@@ -1,4 +1,5 @@
-// Rocket Money exports use positive expenses. Keep only classification and posted amounts.
+// Rocket Money exports use positive expenses. Keep classification, posted amounts, and the
+// merchant name and Rocket Money category for reconciliation and budget rules (#181).
 export function parseExport(text) {
   const grid = [];
   let row = [], word = '', quoted = false;
@@ -25,7 +26,8 @@ export function parseExport(text) {
     const kind=balance?'balance':/transfer|credit card payment|card settlement/i.test(category)?'move':
       /deposit return|security deposit|refund|bonus|one.time/i.test(memo)?'review':
       get('Ignored From')?'review':Number(raw)>0?'expense':'credit';
-    return {date,name,kind,value:Number(raw),card:/credit/i.test(get('Account Type')),source:balance?'Statement':'Rocket Money'};
+    const detail=balance?{}:{description:get('Name').slice(0,250)||null,category:category.slice(0,100)||null};
+    return {date,name,kind,value:Number(raw),card:/credit/i.test(get('Account Type')),source:balance?'Statement':'Rocket Money',...detail};
   });
 }
 const roles=['Personal','Expense','Travel','Financial Freedom','Emergency','Retirement','Employer stock','Brokerage','Credit card','Personal & Travel','Other · review'];
@@ -77,6 +79,14 @@ export function approve(previous={},batch,projection={}) {
       const key=identity(r);
       counts.set(key,(counts.get(key)??0)+1);
       if(counts.get(key)>(existing.get(key)??0)) rows.push(r);
+      else if(r.description||r.category){
+        // Same row already approved (identity ignores names): fill in missing detail only (#181).
+        const nth=counts.get(key);
+        let seen=0;
+        const i=rows.findIndex(o=>identity(o)===key&&++seen===nth);
+        if(i>=0&&(!rows[i].description||!rows[i].category))
+          rows[i]={...rows[i],description:rows[i].description??r.description??null,category:rows[i].category??r.category??null};
+      }
     }
   }
   const history=[...(previous.history??[])];

@@ -44,5 +44,7 @@ export function bankScenario() {
     },
   };
   const choices = { [ids.checking]: 'purpose:Personal', [ids.savings]: EXCLUDE };
-  return { data, feed, ids, choices };
+  // Fictional rule: Trader Joe's is filed under Groceries; Whole Foods has no rule yet.
+  const rules = { 'trader joe': 'Groceries' };
+  return { data, feed, ids, choices, rules };
 }
