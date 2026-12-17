@@ -5,7 +5,7 @@
     <script>
       (() => {
         let preference;
-        try { preference = localStorage.getItem("theme"); } catch {}
+        try { preference = localStorage.getItem("dc-theme"); } catch {}
         const theme = preference === "dark" || preference === "light"
           ? preference : window.matchMedia("(prefers-color-scheme: dark)").matches ? "dark" : "light";
         document.documentElement.classList.add(theme);
@@ -23,8 +23,8 @@
     <meta property="og:type" content="website" />
     <meta name="twitter:card" content="summary" />
     <link rel="icon" type="image/svg+xml" href="/uat/dealstack/dealstack.svg" />
-    <script type="module" crossorigin src="/uat/dealstack/assets/index-DPfZrrym.js"></script>
-    <link rel="stylesheet" crossorigin href="/uat/dealstack/assets/index-BAoVrgiZ.css">
+    <script type="module" crossorigin src="/uat/dealstack/assets/index-ebc9029e55.js"></script>
+    <link rel="stylesheet" crossorigin href="/uat/dealstack/assets/index-CQwzQHQB.css">
   </head>
 
   <body>
