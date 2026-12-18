@@ -221,3 +221,72 @@ export const accountPurpose = {
   'Financial Freedom': 'House payoff'
 };
 export const rentalPurpose = 'Rent in · mortgage + expenses out';
+
+// ---------- Statements (3.7a balance sheet, 3.7b income statement, 3.7c cash flow) ----------
+
+const known = value => Number.isFinite(value) ? value : null;
+const total = values => values.every(v => v != null) ? values.reduce((n, v) => n + v, 0) : null;
+
+// Balance sheet. Net worth is the same figure Today shows: the fictional sample's own history
+// in UAT, Master Data's estimate when signed in. Master Data keeps property equity (already
+// net of mortgages), so mortgages are never subtracted a second time.
+export function balanceSheet(records, sample) {
+  if (sample) {
+    const groups = { cash: 0, investments: 0, properties: 0, mortgages: 0, cards: 0 };
+    for (const [id, name, value] of sample.accounts) {
+      const text = id + ' ' + name;
+      const group = /mortgage|loan/i.test(text) ? 'mortgages' : value < 0 ? 'cards' : /home|house|property|equity/i.test(text) ? 'properties' :
+        /brokerage|retirement|portfolio|invest|stock|401|ira\b/i.test(text) ? 'investments' : 'cash';
+      groups[group] += Math.abs(value);
+    }
+    const netWorth = sample.history.at(-1)[1] / 100;
+    // The fictional household's net worth includes property the account list doesn't name.
+    const rest = netWorth - (groups.cash + groups.investments + groups.properties - groups.mortgages - groups.cards);
+    const restIsProperty = Math.abs(rest) >= 1;
+    return {
+      assets: [{ label: 'Cash', value: groups.cash }, { label: 'Investments', value: groups.investments },
+        { label: 'Properties', value: groups.properties + (restIsProperty ? rest : 0), sub: restIsProperty ? 'Equity · fictional' : null }],
+      liabilities: [{ label: 'Mortgages', value: groups.mortgages || null, sub: groups.mortgages ? null : 'Counted inside property equity', counted: !groups.mortgages },
+        { label: 'Cards', value: groups.cards || null, text: groups.cards ? null : 'Paid monthly' }],
+      netWorth
+    };
+  }
+  const rows = records?.sections?.find(section => section.id === 'position')?.rows ?? [];
+  const balance = id => known(rows.find(row => row[0] === id)?.[2]);
+  const cash = total([balance('A01'), balance('A02')]);
+  const investments = total([balance('A03'), balance('A04')]);
+  const properties = balance('A05');
+  return {
+    assets: [{ label: 'Cash', value: cash }, { label: 'Investments', value: investments }, { label: 'Properties', value: properties, sub: 'Equity, net of mortgages' }],
+    liabilities: [{ label: 'Mortgages', value: null, sub: 'Counted inside property equity', counted: true },
+      { label: 'Cards', value: null, sub: 'Paid monthly · not in Master Data, so not in net worth' }],
+    netWorth: total([cash, investments, properties])
+  };
+}
+
+// Income statement and cash flow for the forecast month, from the same numbers as Budget.
+// Transfers move money between your own accounts: never income, never spending.
+export function statements(data, position) {
+  const business = businessPlan(position);
+  const home = householdPlan(data, position);
+  const pay = known(position?.w2);
+  const obligations = known(position?.obligations) ?? 0;
+  const spent = home.total == null ? null : home.total + obligations;
+  const surplus = pay == null || spent == null ? null : pay - spent;
+  const costs = business ? business.expenses + business.mortgage + business.fixed : null;
+  const basement = known(position?.basement);
+  const transfers = [
+    { key: 'freedom', label: 'To Financial Freedom', value: known(position?.payoffTransfer) ?? 0 },
+    { key: 'sweeps', label: 'Quarterly sweeps', value: position && Object.hasOwn(position, 'sweeps') ? known(position.sweeps) : 0 },
+    // Basement rent comes in (business income) and goes straight to Financial Freedom, so it
+    // nets to zero here even when it isn't recorded yet.
+    // No bank ledger means no basement deposit to track (not applicable, not unknown).
+    { key: 'basement', label: 'Basement rent to Financial Freedom', value: data?.flow ? basement : 0, nets: true, na: !data?.flow }
+  ];
+  if (known(position?.contribution) > 0) transfers.push({ key: 'invest', label: 'To investments', value: position.contribution });
+  if (known(data?.flow?.travel) > 0) transfers.push({ key: 'travel', label: 'To the travel fund', value: data.flow.travel });
+  const moved = transfers.filter(t => !(t.nets && t.value == null)).map(t => t.value);
+  const operating = business && surplus != null ? business.profit + surplus : null;
+  const out = total(moved);
+  return { business, home, pay, spent, surplus, costs, transfers, operating, netChange: operating == null || out == null ? null : operating - out };
+}

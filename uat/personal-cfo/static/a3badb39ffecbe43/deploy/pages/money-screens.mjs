@@ -1,5 +1,5 @@
 // Money screens from the builder package (3.2 Accounts, 3.3 Transactions, 3.4 Budget,
-// 3.5 Spending, 3.6 Safe to spend). Task #185.
+// 3.5 Spending, 3.6 Safe to spend) and Statements (3.7a-c). Tasks #185 and #186.
 //
 // Everything renders from the household's data: the Supabase ledger when signed in, the
 // fictional sample in UAT. Missing values say Unknown or Unrecorded; nothing is filled in.
@@ -8,7 +8,7 @@ import { datedPosition, monthLabel } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
 import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
-  parseRocketRules, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows } from '../../src/money.mjs';
+  parseRocketRules, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements } from '../../src/money.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
@@ -128,8 +128,9 @@ export function transactionsScreen({ data, url, params, signedIn }) {
   if (view === 'rules') return chips + rulesView(data, signedIn);
   const editable = signedIn || data.ledger?.sample;
   if (budget || category) {
-    const list = filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD));
-    const title = budget === '*business' ? 'Business and rentals' : [budget, category].filter(Boolean).join(' · ');
+    const list = budget === '*transfer' ? all.filter(i => i.tag.source === 'move') :
+      filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD));
+    const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' : [budget, category].filter(Boolean).join(' · ');
     return chips + card(title, (list.length ? list.slice(0, 100).map(i => transactionRow(i, data, editable)).join('') :
       '<p class="copy">No transactions are tagged ' + escape(title) + ' yet.</p>') + '<a class="quiet-link" href="' + url('/transactions?view=recent') + '">Show all transactions</a>') + editor(editable);
   }
@@ -376,3 +377,48 @@ function bindEditor(document, dialog, data, stub, live) {
 }
 
 export { BUSINESS };
+
+// ---------- 3.7 Statements ----------
+
+const drillTo = (url, budget, category) => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category }).filter(([, v]) => v)).toString());
+
+export function statementsScreen({ data, baseline, records, sample, url, params }) {
+  const view = ['income', 'cash'].includes(params?.get('view')) ? params.get('view') : 'balance';
+  const chips = '<div class="m-chips" role="navigation" aria-label="Statements">' + [['balance', 'Balance sheet'], ['income', 'Income'], ['cash', 'Cash flow']].map(([key, label]) =>
+    '<a href="' + url('/statements' + (key === 'balance' ? '' : '?view=' + key)) + '"' + (key === view ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div>';
+  if (view === 'balance') {
+    const sheet = balanceSheet(records, sample);
+    const value = item => item.value == null ? (item.counted ? 'Included above' : 'Unknown') : money(item.value);
+    const source = sample ? 'Fictional balances · same net worth as Today' : 'Estimate · Master Data · same net worth as Today';
+    return chips +
+      card('Assets', sheet.assets.map(a => line(a.label, a.sub, value(a), sample ? null : url('/master-data'))).join('')) +
+      card('Liabilities', sheet.liabilities.map(l => line(l.label, l.sub, l.value == null ? (l.text ?? (l.counted ? 'Included above' : 'Unknown')) : formatMoney(l.value))).join('')) +
+      card('Net worth', '<div class="m-big">' + (sheet.netWorth == null ? 'Unknown' : money(sheet.netWorth)) + '</div><p class="copy">Assets minus liabilities · ' + escape(source) + '</p>');
+  }
+  const position = datedPosition(data, baseline) ?? baseline.current;
+  const s = statements(data, position);
+  const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
+  const period = month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '';
+  const signedMoney = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(value);
+  if (view === 'income') {
+    const business = s.business ? card('Business', [
+      line('Income', 'Rent, distributions and basement', plan(s.business.income), drillTo(url, '*business')),
+      line('Expenses + mortgage + fixed', 'Mortgage includes escrow', out(s.costs), drillTo(url, '*business')),
+      line('Business profit', '', signedMoney(s.business.profit), null, true)].join('')) :
+      card('Business', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
+    return chips + period + business + card('Household', [
+      line('Paycheck income', 'W-2, after tax', plan(s.pay), drillTo(url, HOUSEHOLD, 'Paychecks')),
+      line('Bills + spending', 'Same total as Budget', out(s.spent), drillTo(url, HOUSEHOLD)),
+      line('Household surplus', '', signedMoney(s.surplus), null, true)].join('')) +
+      '<p class="copy m-note">Tap any line for its transactions. Transfers never count as income or spending.</p>';
+  }
+  const transfer = t => t.value == null ? 'Unknown' :
+    t.value === 0 ? (t.key === 'sweeps' || t.na ? '$0 · not applicable' : '$0 · assumed zero') : formatMoney(t.value);
+  const note = s.transfers.some(t => t.nets && t.value == null) ? ' Basement rent isn\'t recorded yet. It comes in and goes straight to Financial Freedom, so it doesn\'t change the total.' : '';
+  return chips + period +
+    card('Operating', [line('Business profit', '', s.business ? signedMoney(s.business.profit) : 'Unknown'),
+      line('Household surplus', '', signedMoney(s.surplus))].join('')) +
+    card('Transfers · not income or spending', s.transfers.map(t => line(t.label, t.key === 'sweeps' ? 'Rental cash above the six-month floor' : t.nets && t.value == null ? 'Not recorded yet' : '', transfer(t), drillTo(url, '*transfer'))).join('')) +
+    card('Net change in cash', '<div class="m-big' + (s.netChange < 0 ? ' neg' : '') + '">' + (s.netChange == null ? 'Unknown' : signedMoney(s.netChange)) + '</div>' +
+      '<p class="copy">Operating cash minus transfers out.' + escape(note) + (s.netChange == null ? ' Unknown until every transfer is known.' : '') + '</p>');
+}

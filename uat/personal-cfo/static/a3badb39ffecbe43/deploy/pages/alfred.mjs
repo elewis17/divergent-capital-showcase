@@ -6,7 +6,7 @@ import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
 import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
 import { pageUrl, subnav } from './routes.mjs';
-import { accountsScreen, budgetScreen, safeScreen, sampleLedger, spendingScreen, transactionsScreen } from './money-screens.mjs';
+import { accountsScreen, budgetScreen, safeScreen, sampleLedger, statementsScreen, spendingScreen, transactionsScreen } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -271,7 +271,7 @@ const screens = {
   budget: ['money', 'Budget'],
   spending: ['money', 'Spending'],
   safe: ['money', 'Safe to spend'],
-  statements: ['money', 'Statements', 'Balance sheet, income statement and cash flow.', [['Master Data', '/master-data']], 'task #186'],
+  statements: ['money', 'Statements'],
   calendar: ['plan', 'Calendar', '', [], '']
 };
 
@@ -309,6 +309,7 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
     screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
     screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
     screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
+    screen === 'statements' ? statementsScreen({ data, baseline: baseline(), records: sample ? null : stub.masterData(), sample, url, params }) :
     screen === 'safe' ? safeScreen({ data, baseline: baseline(), sample, url, compare: compareTransfer }) :
     '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
     escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
