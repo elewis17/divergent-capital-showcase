@@ -1,5 +1,5 @@
 import { sourceDate } from '../../src/views.mjs';
-import { COVERAGE_DEFINITION, EXTRAPOLATED, coverageFacts, coverageLabel, extrapolated } from '../../src/plan-facts.mjs';
+import { COVERAGE_DEFINITION, EXTRAPOLATED, coverageFacts, coverageLabel, extrapolated, payoffFacts } from '../../src/plan-facts.mjs';
 // Questions run against the signed-in app's in-memory facts. This module never
 // makes network requests or accepts a household ID, access token, or URL.
 import { datedPosition, monthLabel } from '../../src/engine.mjs';
@@ -19,6 +19,7 @@ export const topics = {
   decision: 'Which saved decision could move it earlier?',
   coverage: 'How much of my spending is covered?',
   cash: 'How much cash is recorded?',
+  payoff: 'When is the house paid off?',
 };
 
 export function classifyQuestion(question) {
@@ -32,8 +33,48 @@ export function classifyQuestion(question) {
   if (/\b(independence|fi date|financially independent|retire|retirement date)\b/.test(q) &&
       /\b(when|holding|date|why|behind|what|how soon|blocking|limit|limits)\b/.test(q)) return 'independence';
   if (/\b(cover|covered|coverage)\b/.test(q) && /\b(spending|expenses|budget|costs)\b/.test(q)) return 'coverage';
-  if (/\b(cash|cash balances?)\b/.test(q) && /\b(saved|recorded|record|how much)\b/.test(q)) return 'cash';
+  if (/\b(cash|cash balances?)\b/.test(q) && /\b(saved|recorded|record|how much|have)\b/.test(q)) return 'cash';
+  // Audit item 23: payoff questions get the payoff answer, not coverage.
+  if (/\b(pay ?off|paid off|mortgage free|house paid)\b/.test(q)) return 'payoff';
   return null;
+}
+
+// Audit item 23: a compound question gets every part answered, in the order asked.
+export function classifyQuestions(question) {
+  if (typeof question !== 'string' || question.length > 240) return [];
+  const whole = classifyQuestion(question);
+  if (whole === 'coverage-reserves') return [whole];
+  const parts = question.split(/\?|;|,|\band\b|\balso\b/i).map(p => p.trim()).filter(Boolean);
+  const found = [];
+  // Each clause is read with the subject of the whole question, so "and how much is covered" still means spending.
+  for (const part of parts) {
+    let topic = classifyQuestion(part);
+    if (!topic && /\b(cover|covered|coverage)\b/i.test(part)) topic = 'coverage';
+    if (topic && !found.includes(topic)) found.push(topic);
+  }
+  if (!found.length && whole) found.push(whole);
+  return found;
+}
+
+// Audit item 24: every answer carries the same metadata: which forecast, as of which month, and where to go.
+const scenarioFor = { independence: 'Conservative forecast', decision: 'Conservative forecast', coverage: 'Base forecast', 'coverage-reserves': 'Base forecast', payoff: 'Base forecast', cash: 'Recorded balances' };
+export function answerWithMeta(topic, context) {
+  const result = answerAlfred(topic, context);
+  if (!Object.hasOwn(scenarioFor, topic)) return result;
+  const { data, forecast, fictional } = context;
+  const position = forecast?.baseline ? datedPosition(data, forecast.baseline) ?? forecast.baseline.current : null;
+  const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : formatMonth(data.asOf, { missing: 'date pending' });
+  const provisional = forecast?.baseline?.provisional || (forecast?.baseline?.confidence && forecast.baseline.confidence.status !== 'Ready');
+  result.scenario = scenarioFor[topic];
+  const cashDate = data.flow?.entries?.[0]?.date ?? data.asOf ?? null;
+  result.asOf = topic === 'cash' ? (cashDate ? (/^\d{4}-\d{2}$/.test(cashDate) ? formatMonth(cashDate) : formatDate(cashDate)) : null) : month;
+  result.destination = result.sources?.[0]?.href ?? null;
+  result.basis = (fictional ? 'Fictional · ' : '') + (provisional && topic !== 'cash' ? 'Provisional · ' : '') + result.scenario + ' · as of ' + (result.asOf ?? 'date pending');
+  return result;
+}
+
+export function answerAll(question, context) {
+  return classifyQuestions(question).map(topic => ({ topic, ...answerWithMeta(topic, context) }));
 }
 
 export function independenceFacts(data, { baseline, alternatives }) {
@@ -101,7 +142,7 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
       sources: [{ label: 'Master Data · Financial position · A01 + A02' + (records?.revision ? ' · revision ' + records.revision : ''), href: url('/master-data') }] };
   }
 
-  if (!Object.hasOwn(topics, topic)) return { title: 'I don’t have an answer for that question',
+  if (!Object.hasOwn(topics, topic) && topic !== 'payoff') return { title: 'I don’t have an answer for that question',
     explanation: 'I can explain the independence date, saved decisions, coverage and recorded cash. Try one of the questions above.',
     facts: [], sources: [] };
   const { baseline } = forecast;
@@ -132,6 +173,15 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
       sources };
   }
 
+  if (topic === 'payoff') {
+    const p = payoffFacts(data, baseline);
+    const projected = p.pending ? 'Pending' : p.projected === 'Already funded' ? p.projected : p.projected ? formatMonth(p.projected) : 'Pending';
+    return { title: p.pending || !p.projected ? 'Payoff date pending' : 'Projected payoff · ' + projected,
+      explanation: (p.pending ? p.pending + ' ' : '') + 'Projected from planned paycheck savings, basement rent and sweeps. ' + p.bonusNote,
+      facts: [['Your target', p.target ? formatMonth(p.target) : 'Not set'], ['Projected', projected],
+        ['Still short at your target', p.gapAtTarget == null ? 'Unknown' : p.gapAtTarget > 0 ? formatMoney(p.gapAtTarget) : '$0 · funded by then']],
+      sources: [{ label: 'Plan · Payoff detail and bridge', href: url('/decisions/payoff') }] };
+  }
   const facts = independenceFacts(data, forecast);
   if (topic === 'independence') return { title: facts.title, basis: isSample + facts.basis,
     explanation: facts.constraint,

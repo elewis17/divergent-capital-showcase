@@ -96,10 +96,18 @@ function finishPage(){
   if(!main || gate) return;
   main.dataset.build=buildId;
   if (visitorDemo) {
-    const label = document.createElement('p');
-    label.className = 'label-note';
-    label.textContent = 'Demo · NovaByte, fictional gaming streamer · Changes stay in this tab';
+    // Audit item 38: signed out, the demo is marked as a demo before anything else, with a way to sign in.
+    const label = document.createElement('div');
+    label.className = 'demo-banner';
+    label.setAttribute('role', 'note');
     label.dataset.demo = 'true';
+    const text = document.createElement('p');
+    text.textContent = 'You\'re not signed in. This is a demo with fictional data (NovaByte, a fictional gaming streamer), not your plan. Changes stay in this tab.';
+    const link = document.createElement('a');
+    link.className = 'btn primary';
+    link.href = local('/sign-in');
+    link.textContent = 'Sign in to see your plan';
+    label.append(text, link);
     main.prepend(label);
   }
   const caption=document.createElement('p');

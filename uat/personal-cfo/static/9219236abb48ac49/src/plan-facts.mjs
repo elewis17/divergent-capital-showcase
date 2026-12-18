@@ -68,14 +68,14 @@ export function costGaps(data) {
   return rows.flatMap(([name, keys]) => keys.filter(k => COST_NAMES[k]).map(k => name + ' · ' + COST_NAMES[k]));
 }
 export function costGapNote(gaps) {
-  return gaps?.length ? 'Provisional · ' + gaps.length + (gaps.length === 1 ? ' cost' : ' costs') + ' assumed $0 until there is evidence (' + gaps.join(', ') + ')' : '';
+  return gaps?.length ? 'Provisional · ' + gaps.length + (gaps.length === 1 ? ' cost' : ' costs') + ' assumed zero until there is evidence (' + gaps.join(', ') + ')' : '';
 }
 
 // Plain label for a coverage share that never hides a partial numerator.
 export function coverageLabel(facts, format) {
   if (!facts || facts.coverage == null) return 'Unknown';
   return format(facts.coverage) + (facts.partial ? ' · partial, ' + facts.missing.join(' and ') + ' not recorded' : '') +
-    (facts.costGaps?.length ? ' · provisional, ' + facts.costGaps.length + ' assumed $0 ' + (facts.costGaps.length === 1 ? 'cost' : 'costs') : '');
+    (facts.costGaps?.length ? ' · provisional, ' + facts.costGaps.length + (facts.costGaps.length === 1 ? ' cost' : ' costs') + ' assumed zero' : '');
 }
 
 // ---------- Calendar events (audit item 9) ----------
@@ -158,4 +158,34 @@ export function householdBridge(data, position) {
     ['Home loan principal + interest', home, 'Primary mortgage payment'],
     ['Growth and dated spending changes', growth, 'Spending growth since today plus Calendar spending events']];
   return { budget, irregular, home, growth, total, rows, other: growth == null ? null : c2(irregular + home + growth) };
+}
+
+// ---------- Payoff fund roll-forward (audit items 18 and 21) ----------
+// Opening fund + deposits + interest = closing fund at your target month, and
+// closing fund + shortfall = loan balance at that month. The loan balance is what payoff needs;
+// the fixed savings goal in Settings is shown beside it, never mixed into the sum.
+export function fundRollforward(data, baseline, bridge = payoffBridge(data, baseline)) {
+  if (!bridge?.schedule?.length || !finite(bridge.saved)) return null;
+  const owner = payoffTarget(data).month;
+  const live = bridge.schedule.filter(r => !r.freed);
+  if (!live.length) return null;
+  const targetIndex = owner ? live.findIndex(r => monthLabel(data.asOf, r.month) === owner) : -1;
+  const rows = targetIndex >= 0 ? live.slice(0, targetIndex + 1) : live;
+  const end = rows.at(-1);
+  const flowRows = Object.hasOwn(rows[0], 'transfer');
+  const transfers = flowRows ? rows.map(r => r.transfer) : rows.map(r => baseline?.forecasts?.base?.find(b => b.month === r.month)?.payoffTransfer);
+  const total = list => list.every(finite) ? c2(list.reduce((n, v) => n + v, 0)) : null;
+  const deposits = [['Paycheck savings', total(transfers)]];
+  if (flowRows) deposits.push(['Basement rent', total(rows.map(r => r.basement ?? 0))], ['Quarterly sweeps', total(rows.map(r => r.sweeps ?? 0))], ['Dated bonuses and refunds', total(rows.map(r => r.events ?? 0))]);
+  const opening = c2(bridge.saved), closing = c2(end.saved);
+  const added = deposits.every(([, v]) => v != null) ? c2(deposits.reduce((n, [, v]) => n + v, 0)) : null;
+  // Interest is what's left once deposits are counted; on the bank-ledger path it's also summed directly.
+  const interest = flowRows && rows.every(r => finite(r.earned)) ? total(rows.map(r => r.earned)) : added == null ? null : c2(closing - opening - added);
+  const loan = c2(end.debt);
+  return {
+    month: monthLabel(data.asOf, end.month), atTarget: targetIndex >= 0, funded: bridge.crossing != null && bridge.crossing <= end.month,
+    opening, deposits, interest, closing, adds: added != null && interest != null && Math.abs(opening + added + interest - closing) < 0.02,
+    loan, shortfall: c2(Math.max(0, loan - closing)), extra: c2(Math.max(0, closing - loan)),
+    principalPaid: finite(bridge.principal) ? c2(bridge.principal - loan) : null, fixedGoal: finite(data.mortgageSavings?.target) ? data.mortgageSavings.target : null
+  };
 }

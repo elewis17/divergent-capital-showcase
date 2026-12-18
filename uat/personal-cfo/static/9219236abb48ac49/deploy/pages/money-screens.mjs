@@ -336,6 +336,19 @@ function donut(s) {
 
 // ---------- 3.6 Safe to spend ----------
 
+// What Safe to spend needs, in the order to fix them. Each links to the exact Settings section.
+export function safeMissing(data, r) {
+  const f = data.flow ?? {};
+  const has = name => (f.entries ?? []).some(e => e.name === name && Number.isFinite(e.value));
+  return [
+    ['Personal checking balance', 'Opening balance for the month', '/inputs#ledger', has('Personal')],
+    ['Expense checking balance', 'Opening balance for the month', '/inputs#ledger', has('Expense')],
+    ['Emergency fund balance', 'Sets how much is kept in reserve', '/inputs#reserves', f.asset != null],
+    ['Monthly take-home pay', 'What comes in', '/inputs#income', Number.isFinite(data.w2)],
+    ['Household spending budgets', 'What goes out', '/inputs#spending', (data.spending ?? []).length > 0]
+  ];
+}
+
 export function safeScreen({ data, baseline, sample, url, compare }) {
   if (sample) {
     const { entries, low, gap } = compare(sample);
@@ -354,8 +367,11 @@ export function safeScreen({ data, baseline, sample, url, compare }) {
   }
   const r = data.flow ? datedPosition(data, baseline) : null;
   const opening = r?.opening?.cash;
-  if (!r || !Number.isFinite(opening)) return card('Safe to spend', '<div class="m-big">Unknown</div><p class="copy">Opening Personal and Expense balances aren\'t recorded, so there\'s nothing safe to measure yet.</p>' +
-    '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Record balances in the account ledger</a>');
+  // Audit item 33: an unknown answer lists exactly what's missing, each with a link to where it's fixed.
+  const missing = safeMissing(data, r);
+  if (!r || !Number.isFinite(opening)) return card('Safe to spend', '<div class="m-big">Unknown</div><p class="copy">Opening Personal and Expense balances aren\'t recorded, so there\'s nothing safe to measure yet.</p>') +
+    card('What\'s needed · ' + missing.length + (missing.length === 1 ? ' item' : ' items'), missing.map(([label, why, path, done]) => line((done ? '✓ ' : '') + label, why, done ? 'Recorded' : 'Missing', url(path))).join('') +
+      '<p class="copy">Once these are in, Safe to spend shows what\'s left after bills and the reserve this month.</p>');
   const incoming = [r.w2, r.investmentCash, r.draw, r.saleProceeds].reduce((n, v) => n + (Number(v) || 0), 0);
   const known = Number.isFinite(r.cash);
   const going = known ? opening + incoming - r.cash : null;

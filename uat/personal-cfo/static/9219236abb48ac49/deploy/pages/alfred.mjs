@@ -3,8 +3,9 @@ import { datedPosition, cashSplit, evaluate, monthLabel, sweepTransfers } from '
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { masterDataTotals } from '../../src/master-data.mjs';
 import { alfredHome } from '../../src/environment.mjs';
+import { dedupeReview } from '../../src/views.mjs';
 import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
-import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
+import { answerWithMeta, classifyQuestions, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
 import { pageUrl, subnav } from './routes.mjs';
 import { planScreen } from './plan-screens.mjs';
@@ -95,9 +96,11 @@ export function monthlyCalendar(data, baseline, url, now) {
   const schedule=data.flow?fundingEstimate(data,baseline)?.schedule:null;
   const events = calendarEvents(data, rows);
   const eventList = list => list.map(e => '<li>' + escape(e.label) + (Number.isFinite(e.amount) ? ' · ' + formatMoney(Math.abs(e.amount)) : '') + '</li>').join('');
+  // Audit item 19: a flow with nothing scheduled says so; an unknown never shows as $0.
+  const none = v => v == null ? null : Math.abs(v) < 0.005 ? 'None scheduled' : v;
   const details = rows.map(r => {
     const fund=schedule?.find(item=>item.month===r.month);
-    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['+ Take-home pay · W-2 only',r.w2],['Personal → Expense · internal, not added',data.flow.expense==null?null:'Moves '+formatMoney(data.flow.expense)+' · nets to $0'],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['+ Distributions · brokerage, separate from pay',data.flow.missingDistribution?null:r.investmentCash],['Draws',r.draw],['Spending',-r.spending],['Contributions',-r.contribution],['Obligations',-r.obligations],['Sale',r.saleProceeds],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
+    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['+ Take-home pay · W-2 only',r.w2],['Personal → Expense · internal, not added',data.flow.expense==null?null:'Moves '+formatMoney(data.flow.expense)+' · nets to $0'],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['+ Distributions · brokerage, separate from pay',data.flow.missingDistribution?null:r.investmentCash],['Draws',none(r.draw)],['Spending',-r.spending],['Contributions',none(-r.contribution)],['Obligations',none(-r.obligations)],['Sale',none(r.saleProceeds)],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',data.flow.asset==null?'Not recorded':r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
       ['Net rentals', r.rentalCash], ['Distributions', r.investmentCash], ['Draws', r.draw],
       ['Sale proceeds', r.saleProceeds], ['Spending including debt', -r.spending],
       ['Obligations', -r.obligations], ['Contributions', -r.contribution], ['Payoff savings transfer', -r.payoffTransfer], ['Closing cash', r.cash],
@@ -107,7 +110,12 @@ export function monthlyCalendar(data, baseline, url, now) {
       '</strong></summary>' + (events.has(r.month) ? '<ul class="cal-events">' + eventList(events.get(r.month)) + '</ul>' : '') + '<dl>' + entries.map(([label, value]) => '<div><dt>' + label +
       '</dt><dd>' + (typeof value==='string'?escape(value):formatMoney(value)) + '</dd></div>').join('') + '</dl></details>';
   });
-  const body=data.flow?details.slice(0,12).join('')+'<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>':details.join('');
+  // Audit item 19: when months 13–60 can't be projected, say why once instead of 48 "Pending" rows.
+  const later=rows.slice(12);
+  const why=[later.some(r=>r.opening?.cash==null)&&'the opening Personal + Expense balance',data.flow?.asset==null&&'the emergency balance'].filter(Boolean);
+  const body=data.flow?details.slice(0,12).join('')+(later.length&&later.every(r=>r.afterReserves==null)?
+    '<details><summary>Months 13–60 · not projected yet</summary><p class="extra">Month-end cash for these months needs '+escape(why.join(' and ')||'reconciled opening balances')+'. Each month still has its known flows (pay, spending, transfers, sweeps) in the forecast; only the balances are unknown, and none of them is counted as $0.</p></details>':
+    '<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>'):details.join('');
   const upcoming = [...events.entries()].sort(([a], [b]) => a - b).slice(0, 6);
   const eventsCard = '<div class="cal-upcoming"><h3>Dated events</h3>' + (upcoming.length ? '<ul class="cal-events">' + upcoming.map(([month, list]) =>
     '<li><b>' + escape(formatMonth(monthLabel(data.asOf, month))) + '</b><ul>' + eventList(list) + '</ul></li>').join('') + '</ul>'
@@ -199,6 +207,9 @@ function attentionItems(data, baseline, sample, url, now) {
     return items;
   }
   const flow = data.flow, current = flow ? datedPosition(data, baseline) : null;
+  // Audit item 34: things that make every number less certain come first, then the review count.
+  if (!(data.ledger?.rows ?? []).some(r => r.kind !== 'balance')) add('No transactions imported', 'Spending actuals and tagging are unknown until a bank or Rocket Money import', 'Fix', '/inputs#ledger');
+  if (data.rentalStatus === 'stale') add('DealStack snapshot is stale', 'Property figures may be out of date', 'Review', '/inputs#dealstack');
   if (flow && flow.asset == null) add('Emergency reserve unrecorded', 'Record the balance so the gap can be worked out', 'Fix', '/inputs#reserves');
   else {
     const { low, complete } = monthlyWindow(data, baseline, now);
@@ -221,7 +232,15 @@ function attentionItems(data, baseline, sample, url, now) {
     add('Spending plan changed', 'Compared with the last review', formatMoney(current.normalizedSpending - old.spending), '/inputs#ledger');
   const planned = transfers.filter(t => t.status !== 'due' && t.status !== 'done');
   if (planned.length) add(planned.length + (planned.length === 1 ? ' planned transfer' : ' planned transfers') + ' this quarter', 'Quarterly sweeps to Financial Freedom', 'Review', '/decisions/payoff');
+  const review = reviewCount(data, baseline);
+  if (review) add(review + (review === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
   return items;
+}
+
+// The same count Settings shows in "Needs review", so the two screens agree.
+export function reviewCount(data, baseline) {
+  const pending = (data.spending ?? []).filter(row => row.review === 'pending').length;
+  return pending + dedupeReview((baseline?.confidence?.issues ?? []).filter(i => !i.estimated)).length;
 }
 
 export function needsAttention(data, baseline, sample, url, now) {
@@ -229,6 +248,7 @@ export function needsAttention(data, baseline, sample, url, now) {
   const shown = items.slice(0, 2), more = items.slice(2);
   const line = ([label, detail, value, path]) => row(label, detail, value, url(path));
   return '<section class="today-card attention" id="needs-attention"><h2 class="eyebrow">Needs attention</h2>' +
+    (items.length > 2 ? '<p class="copy attention-why">Top 2 of ' + items.length + ', most urgent first. The rest are under "more".</p>' : '') +
     (items.length ? '' : '<p class="copy">Nothing needs your attention right now.</p>') + shown.map(line).join('') +
     row('Cash left after reserves', 'Before upcoming bills', cashLeft(data, baseline), url('/inputs#cash')) +
     (more.length ? '<details class="more"><summary>' + more.length + ' more</summary>' + more.map(line).join('') + '</details>' : '') + '</section>';
@@ -301,13 +321,22 @@ function subNav(url, active, sub) {
     '<a href="' + escape(url(path)) + '"' + (key === sub ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div></div>';
 }
 
+// Audit item 36: the static page shows the same shell (toolbar, theme, sub-tabs, nav) while data
+// loads, so nothing flashes bare. Only the content area says it's loading.
+export function loadingShell({ base, path, title, placement }) {
+  const [active, sub] = placement[path] ?? (path === '/' ? ['today'] : ['plan']);
+  const html = alfredShell({ base, active, sub, signedIn: 'loading', content: '<h1>' + escape(title) + '</h1><p role="status">Loading ' + escape(title) + '…</p><div class="placeholder" aria-hidden="true"></div><noscript>Personal CFO requires JavaScript.</noscript>' });
+  return html.replace('<main id="main">', '<main id="main" class="loading" data-route="' + escape(path) + '">');
+}
+
 export function alfredShell({base,active,sub,signedIn,sample,content=''}) {
   const url = path => pageUrl(base, path);
   const href = key => url('/?tab=' + key);
   const start = symbols + '<a class="skip" href="#main">Skip to briefing</a><header><div class="bar"><a class="home" href="' +
     escape(alfredHome) + '">' + icon('home') + 'Home</a><a class="brand" href="' + href('today') +
     '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme"></button>' +
-    (signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
+    // Audit item 36: while loading, hold the sign-out spot so the toolbar doesn't jump.
+    (signedIn === 'loading' ? '<span class="auth-pending" aria-hidden="true">Sign out</span>' : signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
     subNav(url, active, sub) + '<div class="frame">' +
     '<nav aria-label="Personal CFO">' + Object.entries(tabs).map(([key, [text, svg]]) => '<a href="' + href(key) + '"' +
     (key === active ? ' aria-current="page"' : '') + '>' + icon(svg) + text + '</a>').join('') +
@@ -335,13 +364,9 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
     element.textContent = value;
     return element;
   };
-  function answer(topic) {
-    // Reuse the records the authenticated router has already loaded. No external
-    // search, model call, browser storage, or additional data access is needed.
-    if (topic && topic !== 'cash') forecast ??= evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}));
-    const result = answerAlfred(topic, { data, forecast, records: sample ? null : stub.masterData(),
-      fictional: Boolean(sample), url, sample });
-    output.replaceChildren(node('h3', result.title));
+  function render(result, multi) {
+    output.append(node(multi ? 'h3' : 'h3', result.title));
+    // Audit item 24: same metadata on every answer: forecast, as-of month, destination.
     if (result.basis) {
       const basis = node('p', result.basis);
       basis.className = 'sub';
@@ -369,6 +394,19 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
       }
       output.append(sources);
     }
+  }
+  function answer(topics) {
+    // Reuse the records the authenticated router has already loaded. No external
+    // search, model call, browser storage, or additional data access is needed.
+    const list = (Array.isArray(topics) ? topics : [topics]);
+    if (list.some(t => t && t !== 'cash')) forecast ??= evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}));
+    const context = { data, forecast, records: sample ? null : stub.masterData(), fictional: Boolean(sample), url, sample };
+    output.replaceChildren();
+    if (!list.length || !list[0]) render(answerWithMeta(null, context), false);
+    else {
+      if (list.length > 1) output.append(node('p', 'Your question has ' + list.length + ' parts. Each is answered below.'));
+      for (const topic of list) render(answerWithMeta(topic, context), list.length > 1);
+    }
     const follow = node('button','Ask a follow-up');
     follow.type='button';
     follow.onclick=()=>{form.elements.question.focus();form.elements.question.select();};
@@ -377,7 +415,7 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
   }
   form.addEventListener('submit', event => {
     event.preventDefault();
-    answer(classifyQuestion(form.elements.question.value));
+    answer(classifyQuestions(form.elements.question.value));
   });
   for (const button of dialog.querySelectorAll('[data-answer-topic]')) {
     button.onclick = () => answer(button.dataset.answerTopic);

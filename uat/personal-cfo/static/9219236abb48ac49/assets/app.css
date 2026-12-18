@@ -314,3 +314,7 @@ main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
 .merchant-rule { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; border-top: 1px solid var(--border); padding-block: 6px; }
 .merchant-rule-add { display: grid; gap: 8px; margin-block: 12px; }
 .merchant-rules .btn { min-height: 44px; }
+/* Audit item 28: rate hint under the input, and the Settings section links wrap on wide screens instead of hiding off the edge. */
+.rate-hint { display: block; margin-top: 4px; color: var(--dc-muted, var(--muted)); font-size: .82rem; font-weight: 400; }
+.fields label { overflow-wrap: anywhere; }
+@media (min-width: 700px) { body .section-index, body .frame .section-index { flex-wrap: wrap; white-space: normal; overflow-x: visible; row-gap: 4px; } }
