@@ -38,7 +38,7 @@ export function cleanPreview(feed){
   return {environment:'production',fixture:false,revision:feed.revision,accounts,rows};
 }
 
-export function launchBank(view,receive,notice){
+export function launchBank(view,receive,notice,{sync=false}={}){
   requireValid(view.location.origin===dashboard&&view.self===view.top);
   const nonce=view.crypto.randomUUID();
   const child=view.open(portal+'/#'+nonce,'_blank');
@@ -66,7 +66,8 @@ export function launchBank(view,receive,notice){
       }catch{notice('Invalid preview. Your ledger is unchanged.');}
       finally{stop();}
     };
-    port.postMessage({ready:true});
+    // sync asks the banking tab to send the saved feed without extra taps (#279).
+    port.postMessage(sync?{ready:true,sync:true}:{ready:true});
     notice('Complete the review in the banking tab. Your ledger is unchanged.');
   };
   view.addEventListener('message',handshake);

@@ -2,7 +2,7 @@ import {launchBank} from './bank-transfer.mjs';
 import {mountBankPreview} from './bank-preview.mjs';
 import {mountMerchantRules} from './merchant-rules-ui.mjs';
 import {bankScenario} from './bank-sample.mjs';
-import {bankProposal,parseExport,approve,reconcile,purposes,rollForward} from '../../src/ledger.mjs';
+import {autoSync,bankProposal,parseExport,approve,reconcile,purposes,rollForward} from '../../src/ledger.mjs';
 import {evaluate,monthLabel,payoffBridge,datedPosition} from '../../src/engine.mjs';
 import {formatMoney} from '../../src/format.mjs';
 const cash=n=>formatMoney(n,{statement:true,missing:'Unrecorded'})+(n===0?' · verified zero':'');
@@ -67,6 +67,36 @@ export function mountAccounts(data,stub,live){
       }catch{notice.textContent='Allow pop-ups and open banking again.';}
     };
     gateway.append(launch,el('p','Opens secure banking in a new tab. Review changes before saving.'),notice,review);
+    // One-tap sync (#279): clean batches save on their own; anything unusual falls back to review.
+    if(Object.keys(data.ledger?.bankMapping??{}).length){
+      const sync=el('button','Sync bank');
+      sync.type='button';sync.className='btn';
+      sync.onclick=()=>{
+        stop?.();
+        review.replaceChildren();
+        notice.textContent='Opening banking to sync…';
+        try{
+          stop=launchBank(window,async feed=>{
+            const result=autoSync(stub.data().ledger??{},feed,snapshot);
+            if(result.ok&&result.upToDate){notice.textContent='Already up to date. Nothing new from the bank.';return;}
+            if(result.ok){
+              const error=await stub.saveLedger(result.ledger);
+              if(error){notice.textContent='Sync not saved: '+error;return;}
+              notice.textContent='Synced · '+result.counts.added+' new · '+result.counts.matched+' already recorded, skipped.';
+              setTimeout(()=>location.reload(),1500);
+              return;
+            }
+            notice.textContent='Needs your review: '+result.reason;
+            const reconcile=el('div');review.before(reconcile);
+            mountBankPreview(reconcile,data,feed,{saveMapping:map=>stub.saveLedger({...stub.data().ledger,bankAccountMap:map}),
+              saveBudgets:o=>stub.saveLedger({...stub.data().ledger,categoryOverrides:o})});
+            bankControls(review,data,stub,true,snapshot,feed);
+          },message=>{notice.textContent=message;},{sync:true});
+        }catch{notice.textContent='Allow pop-ups and open banking again.';}
+      };
+      launch.after(sync);
+      sync.after(el('p','Sync bank brings in new activity in one tap. Anything that needs a decision stops for your review.'));
+    }
   }else if(stub.bank){
     const launch=el('button','Connect Bank');
     launch.type='button';launch.className='btn primary';
