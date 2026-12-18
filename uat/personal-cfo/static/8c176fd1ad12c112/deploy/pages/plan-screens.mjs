@@ -3,7 +3,7 @@
 
 import { sweepPlan } from '../../src/engine.mjs';
 import { formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
-import { COVERAGE_DEFINITION, EXTRAPOLATED, costGapNote, coverageFacts, coverageLabel, payoffFacts } from '../../src/plan-facts.mjs';
+import { costGaps, COVERAGE_DEFINITION, EXTRAPOLATED, costGapNote, coverageFacts, coverageLabel, payoffFacts } from '../../src/plan-facts.mjs';
 import { card, line } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -16,7 +16,7 @@ export function coverageBridge(data, baseline) {
   const part = (value, state) => state === 'recorded' ? perMonth(value) : state === 'not modeled' ? 'Not modeled' : 'Unknown · ' + state;
   return card('Coverage bridge', [
     // Muse finding 5 on task #250: only name what the income actually includes.
-    line('Business income', 'Rent after vacancy' + (c.distributions.state === 'recorded' ? ' + distributions' : ' · distributions ' + c.distributions.state) +
+    line('Business income', (costGaps(data).some(g => / · vacancy$/.test(g)) ? 'Rent, before a vacancy allowance (assumed zero, not recorded)' : 'Rent after vacancy') + (c.distributions.state === 'recorded' ? ' + distributions' : ' · distributions ' + c.distributions.state) +
       (c.basement.state === 'recorded' ? ' + basement rent' : ' · basement rent ' + c.basement.state), perMonth(c.businessIncome)),
     line('Business costs', 'Expenses, mortgage with escrow, capital and reserves', c.businessCosts == null ? 'Unknown' : perMonth(-c.businessCosts)),
     line('Business profit', 'What coverage counts', perMonth(c.numerator), null, true),

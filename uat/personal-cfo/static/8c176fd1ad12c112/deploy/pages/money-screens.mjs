@@ -93,7 +93,7 @@ function transactionRow({ row, tag }, data, selectable) {
 export function accountsScreen({ data, sample, records, url, banking }) {
   const add = banking ? '<a class="cta" href="' + url('/inputs#banking') + '">+ Add account with Plaid</a>' : '';
   if (sample) {
-    const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: 'Credit card · paid monthly from Expense checking' };
+    const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: 'Credit card · paid monthly from Checking' };
     // Same checking figure Safe to spend starts from.
     const checking = sample.checking / 100;
     // Same breakdown as signed in, from the fictional accounts (Muse finding 2 on task #250).
@@ -109,7 +109,8 @@ export function accountsScreen({ data, sample, records, url, banking }) {
       line('Not in All cash', 'Brokerage and retirement are investments, counted in net worth', money(of('brokerage') + of('retirement'))),
       line('Card balance', 'Owed, not cash · subtracted in net worth', owed > 0 ? '−' + money(owed) : money(0) + ' · verified none')].join('') +
       '<p class="copy">Fictional balances. ' + escape(BASEMENT_RULE) + '</p>');
-    return card('Checking · excluding savings', '<div class="m-big">' + money(checking) + '</div><p class="copy">Fictional balances · not connected to a bank</p>') +
+    // Muse finding #250-4: the headline is household checking only; "Checking" below adds rentals.
+    return card('Household checking', '<div class="m-big">' + money(checking) + '</div><p class="copy">Fictional balances · not connected to a bank</p>') +
       card('Accounts', sample.accounts.map(([id, name, value]) => line(name, label[id] ?? '', money(value))).join('')) + reconcile +
       add;
   }
@@ -328,7 +329,7 @@ export function spendingScreen({ data, sample, url, params }) {
       '<p class="copy">No household spending in this period.</p>') +
     // Muse finding 3 on task #250: show how this total lines up with Budget's household Actual.
     card('How this matches Budget', line('Household money out', 'Same transactions as Budget → Household total → Actual', money(s.out), url('/transactions?' + new URLSearchParams({ budget: HOUSEHOLD, group: 'out', from: 'budget' }))) +
-      line('− Refunds', 'Money back in a category you also spent in', s.refunds > 0 ? '−' + money(s.refunds) : money(0)) +
+      line('− Refunds', 'Money back in a category you also spent in', s.refunds > 0 ? '−' + money(s.refunds) : '$0 · verified none') +
       line('= Household spending', label + (s.untagged ? ' · includes ' + money(s.untagged) + ' that needs a tag' : ''), money(s.total), null, true) +
       '<p class="copy">Business costs (rentals) and transfers are left out here and shown in Budget\'s P&amp;L. Budget compares a full month; this screen shows ' + escape(label.toLowerCase()) + ' so far.</p>') +
     (s.largest.length ? card('Largest', s.largest.map(l => line(l.description, formatDate(l.date), money(l.amount))).join('')) : '') +

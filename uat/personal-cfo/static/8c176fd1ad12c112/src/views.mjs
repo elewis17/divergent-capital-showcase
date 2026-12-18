@@ -276,7 +276,10 @@ const confidenceLink = (baseline, data) => `<a class="confidence-bar" data-statu
 </a>`;
 
 // Audit item 20: a source shows a readable date, says what DealStack is, and warns when it's old.
-export function sourceDate(iso, maxAgeDays = 35, now = Date.now()) {
+// Muse finding #256-6: one age limit everywhere. It's the Settings value, or 45 days (the
+// forecast's own default) until it's set.
+export const DEFAULT_MAX_AGE_DAYS = 45;
+export function sourceDate(iso, maxAgeDays = DEFAULT_MAX_AGE_DAYS, now = Date.now()) {
   if (!iso || Number.isNaN(Date.parse(iso))) return null;
   const hasTime = /T\d{2}:\d{2}/.test(iso);
   const when = new Date(hasTime ? iso : iso.slice(0, 10) + 'T12:00:00Z');
@@ -286,7 +289,7 @@ export function sourceDate(iso, maxAgeDays = 35, now = Date.now()) {
   return text + (days > maxAgeDays ? ' · stale, ' + days + ' days old' : days >= 0 ? ' · ' + (days === 0 ? 'today' : days + (days === 1 ? ' day' : ' days') + ' old') : '');
 }
 function syncCopy(data) {
-  const age = data.maxAgeDays ?? 35;
+  const age = data.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS;
   if (data.rentalStatus === 'connected' && data.snapshotAsOf) return 'DealStack property records · ' + sourceDate(data.snapshotAsOf, age);
   if (data.rentalStatus === 'connected') return 'DealStack property records · snapshot available';
   if (data.lastRentalSnapshot) return 'DealStack property records disconnected · last snapshot ' + (sourceDate(data.lastRentalSnapshot, age) ?? data.lastRentalSnapshot);
@@ -924,7 +927,10 @@ export function moneyFlow({ data, baseline, property }, token) {
     }),
     basis: record?.basis?.[inputName] ?? forecastBasis,
     formula: detail + (data.snapshotAsOf ? ' DealStack snapshot · ' + data.snapshotAsOf.slice(0, 10) :
-      data.rentalIssue ? ' ' + data.rentalIssue : ''), href: record?.href || '/inputs#dealstack', linkLabel: record?.href ? 'Open in DealStack' : 'Review rental source', stale: data.rentalStatus === 'stale' }];
+      data.rentalIssue ? ' ' + data.rentalIssue : ''), href: record?.href || '/inputs#dealstack', linkLabel: record?.href ? 'Open in DealStack' : 'Review rental source', stale: data.rentalStatus === 'stale' },
+    // Muse findings #256-7 and #261-7: a zero built only on missing inputs says "assumed zero".
+    Math.round(value) === 0 && inputName && rentals.length && rentals.every(item => { const p = data.properties.find(x => x.id === item.id);
+      return inputName === 'mortgage' ? !Array.isArray(p?.mortgages) && p?.mortgage === undefined : !Number.isFinite(p?.[inputName]); }) ? '$0 · assumed zero, not recorded' : undefined];
   const flow = [
     sum('Gross rental revenue', rentalTotal('rent'), 'Rent for the selected properties.', 'rent'),
     sum('Vacancy', -rentalTotal('vacancy'), 'Separate vacancy loss only. Missing values assume no additional loss beyond reported rent.', 'vacancy'),
@@ -1009,7 +1015,7 @@ function propertyReserveLine(p, data, baseline) {
   const target = Number.isFinite(floor) ? floor : p.reserveTarget;
   const balance = Number.isFinite(plan?.balance) ? plan.balance : p.reserveBalance;
   const asOf = p.basis?.reserveBalance?.asOf ?? data.financialProfile?.asOf;
-  return (Number.isFinite(balance) ? 'Checking ' + money(balance) + (asOf ? ' · as of ' + asOf : '') : 'Checking balance not recorded') +
+  return (Number.isFinite(balance) ? 'Checking ' + money(balance) + (asOf ? ' · as of ' + (sourceDate(asOf, data.maxAgeDays ?? DEFAULT_MAX_AGE_DAYS) ?? asOf) : '') : 'Checking balance not recorded') +
     ' · floor ' + (Number.isFinite(target) ? money(target) + (Number.isFinite(floor) ? ' (forecast)' : ' (DealStack target)') : 'pending') +
     (Number.isFinite(balance) && Number.isFinite(target) ? (balance >= target ? ' · ' + money(balance - target) + ' above the floor' : ' · ' + money(target - balance) + ' below the floor') : '');
 }
@@ -1362,7 +1368,10 @@ export const GLOSSARY = [
   ['Fixed goal', 'A target amount you set yourself, instead of one the forecast works out.'],
   ['Rebased', 'The forecast restarted from the latest recorded balances, so earlier months no longer carry forward.'],
   ['Evidence unavailable', 'There is no statement, import or record behind this number yet. It is not a confirmed zero.'],
-  ['Assumed zero', 'Counted as zero for now because nothing is recorded. It changes once there is evidence.']
+  ['Assumed zero', 'Counted as zero for now because nothing is recorded. It changes once there is evidence.'],
+  // Muse finding #250-6: the two words every screen uses for incomplete numbers.
+  ['Partial', 'Worked out from what is recorded, with at least one piece missing. The missing piece is named next to it.'],
+  ['Pending', 'Not worked out yet, because something it needs is not recorded. Nothing is shown until it is.']
 ];
 export function glossary() {
   return '<details class="panel glossary" id="glossary"><summary>What these words mean</summary><dl>' +

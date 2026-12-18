@@ -118,6 +118,8 @@ function finishPage(){
     const cents=/\$[\d,]+\.\d{2}\b/.test(main.textContent.replace(caption.textContent,''));
     const text=(cents?'Whole-dollar amounts are rounded. Statement amounts show cents.':'Amounts are rounded to whole dollars.')+' Build '+buildId+(built?' · '+built:'');
     if(caption.textContent!==text) caption.textContent=text;
+    // Muse finding #254-3: the note always sits at the very end of the page.
+    if(main.lastElementChild!==caption) main.append(caption);
   };
   caption.dataset.build=buildId;
   main.append(caption);
