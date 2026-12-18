@@ -1,3 +1,4 @@
+import { COVERAGE_DEFINITION, EXTRAPOLATED, coverageFacts, coverageLabel, extrapolated } from '../../src/plan-facts.mjs';
 // Questions run against the signed-in app's in-memory facts. This module never
 // makes network requests or accepts a household ID, access token, or URL.
 import { datedPosition, monthLabel } from '../../src/engine.mjs';
@@ -40,14 +41,15 @@ export function independenceFacts(data, { baseline, alternatives }) {
   const month = offset => formatMonth(monthLabel(data.asOf, offset));
   const title = baseline.durable != null ? month(baseline.durable)
     : status === 'Ready' ? 'No durable date within the forecast' : 'Date pending';
-  const basis = status === 'Ready' ? 'Conservative forecast' :
-    baseline.durable != null ? 'Provisional forecast · Needs verification' : status;
+  const beyond = baseline.durable != null && extrapolated(data, baseline.durable) ? ' · ' + EXTRAPOLATED : '';
+  const basis = (status === 'Ready' ? 'Conservative forecast' :
+    baseline.durable != null ? 'Provisional forecast · Needs verification' : status) + beyond;
   const failure = scenario?.priorFailure;
   const checks = list => list.map(key => checkLabels[key] ?? key).join(', ');
   const constraint = status !== 'Ready' ? 'Review the inputs and assumptions before relying on this forecast.'
     : failure ? month(failure.start) + ' fails the ' + month(failure.month) + ' check: ' + checks(failure.checks) + '.'
     : baseline.constraint ? checks(baseline.constraint.split(', ')) + ' · ' + month(scenario?.constraintMonth)
-    : baseline.durable != null ? 'Passes the durability test through ' + month(data.horizon - 1) + '.'
+    : baseline.durable != null ? 'Passes the durability test for the rest of the model run. Anything past the 60-month forecast is model-only.'
     : 'Review the full forecast for the limiting assumptions.';
   const earlier = status === 'Ready' ? alternatives.find(({ type, result }) =>
     Object.hasOwn(decisionLabels, type) && result.status === 'Costed' &&
@@ -114,15 +116,16 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
       ...(data.flow?[{label:'Basement rent · household profile · '+(data.financialProfile?.asOf??'date unknown'),href:url('/money-flow')}]:[]),forecastSource[1]];
     const facts = current ? [
       ['Rental cash after costs', rentalGap ? 'Pending' : formatMoney(current.rentalCash)],
-      ...(data.flow?[['Basement rent · direct to payoff savings',formatMoney(current.basement)]]:[]),
+      ...(data.flow?[['Basement rent · direct to payoff savings',Number.isFinite(current.basement)?formatMoney(current.basement):'Not recorded']]:[]),
       ['Investment distributions', data.flow?.missingDistribution&&!current.investmentCash?'Unavailable · excluded':formatMoney(current.investmentCash)],
       ['Sustainable monthly cash flow', rentalGap ? 'Pending' : formatMoney(current.sustainable)],
       ['Household spending per month', formatMoney(current.normalizedSpending)],
       ['Monthly gap', rentalGap ? 'Pending' : formatMoney(current.gap)]
     ] : [];
-    return { title: !rentalGap && Number.isFinite(current?.coverage) ? formatPercent(current.coverage) + ' of spending covered' : 'Coverage pending',
+    const shared = coverageFacts(data, baseline);
+    return { title: !rentalGap && shared?.coverage != null ? coverageLabel(shared, formatPercent) + ' of spending covered' : 'Coverage pending',
       basis: isSample + (provisional ? 'Provisional · ' : '') + 'Base forecast · ' + (data.flow&&current?formatMonth(monthLabel(data.asOf,current.month)):data.rentalStart ? formatMonth(data.snapshotMonth) : start),
-      explanation: current ? 'At 100%, after-cost rental income, basement rent and investment distributions cover planned monthly spending without paychecks.' +
+      explanation: current ? COVERAGE_DEFINITION +
         (reason ? ' ' + reason : '')
         : 'Check the forecast inputs and confidence before relying on a coverage percentage.', facts,
       sources };

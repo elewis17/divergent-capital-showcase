@@ -1,3 +1,4 @@
+import { COVERAGE_DEFINITION, calendarEvents, coverageFacts, coverageLabel } from '../../src/plan-facts.mjs';
 import { datedPosition, cashSplit, evaluate, monthLabel, sweepTransfers } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { masterDataTotals } from '../../src/master-data.mjs';
@@ -6,6 +7,7 @@ import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
 import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
 import { pageUrl, subnav } from './routes.mjs';
+import { planScreen } from './plan-screens.mjs';
 import { accountsScreen, budgetScreen, safeScreen, sampleLedger, statementsScreen, spendingScreen, transactionsScreen } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
@@ -57,28 +59,6 @@ function trend(history) {
 }
 
 
-function independenceBrief({ data, baseline, alternatives, sample, url }) {
-  const { status, title, basis, first, constraint, decision } = independenceFacts(data, { baseline, alternatives });
-
-  return '<section class="fi-brief" aria-labelledby="fi-title"><header class="fi-head"><h2 id="fi-title">Financial independence</h2>' +
-    (sample ? '<p class="sub">Fictional forecast inputs · Separate from the example cash calendar</p>' : '') +
-    '</header><div class="fi-readings"><div class="fi-date"><p class="sub">' + escape(basis) + '</p>' +
-    '<p class="fi-value' + (status === 'Ready' ? '' : ' warning') + '">' + escape(title) + '</p>' +
-    (first ? '<p class="copy">First 100% coverage in this scenario · ' +
-      escape(first) + '</p>' : '') + '</div>' +
-    '<div><h3>What determines the date</h3><p>' + escape(constraint) + '</p></div>' +
-    '<div><h3>What could move it</h3>' + (decision ? '<p><strong>' + escape(decision.name) + '</strong></p>' +
-      '<p class="copy">' + escape(decision.date + ' · ' + decision.impact) + '</p>' :
-      '<p class="copy">' + (status === 'Ready' ? 'No costed decision improves this forecast.' :
-        'Decision ranking is pending verification.') + '</p>') + '</div></div>' +
-    '<details><summary>How long the income must last ' + icon('down') + '</summary>' +
-    '<p>From the candidate month, employment income stops. The model tests spending, liquidity, required reserves and commitments every month through the end of the forecast.</p></details>' +
-    '<div class="fi-links"><a href="' + url('/forecast') + '">Full forecast ' + icon('next') +
-    '</a><a href="' + (decision ? url('/decisions?type=' + decision.type) : url('/decisions')) + '">Decision Lab ' + icon('next') +
-    '</a><a href="' + url('/decisions/payoff') + '">Mortgage payoff ' + icon('next') +
-    '</a>' + (status !== 'Ready' ? '<a href="' + url('/confidence') + '">Data confidence ' + icon('next') + '</a>' : '') +
-    '</div></section>';
-}
 
 function monthlyWindow(data, baseline, now = new Date()) {
   const current = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
@@ -113,6 +93,8 @@ export function monthlyCalendar(data, baseline, url, now) {
   const heading = data.flow && data.flow.asset==null ? 'Emergency reserve · Unrecorded. Review the emergency balance to calculate the gap.' : data.flow?.partial?'Mid-month statements need remaining transactions before forecasting':low ? 'First projected reserve shortfall · ' + formatMonth(monthLabel(data.asOf, low.month))
     : complete ? 'No month-end reserve shortfall in this period' : 'Monthly forecast pending';
   const schedule=data.flow?fundingEstimate(data,baseline)?.schedule:null;
+  const events = calendarEvents(data, rows);
+  const eventList = list => list.map(e => '<li>' + escape(e.label) + (Number.isFinite(e.amount) ? ' · ' + formatMoney(Math.abs(e.amount)) : '') + '</li>').join('');
   const details = rows.map(r => {
     const fund=schedule?.find(item=>item.month===r.month);
     const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['Take-home pay',r.w2],['Expense transfer · internal',data.flow.expense],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['Distributions',data.flow.missingDistribution?null:r.investmentCash],['Draws',r.draw],['Spending',-r.spending],['Contributions',-r.contribution],['Obligations',-r.obligations],['Sale',r.saleProceeds],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
@@ -122,31 +104,24 @@ export function monthlyCalendar(data, baseline, url, now) {
       ['Cash needed for reserves', r.reservedCash], ['After reserves', r.cash - r.reservedCash]];
     return '<details><summary><span>' + escape(formatMonth(monthLabel(data.asOf, r.month))) +
       ((data.flow?data.flow.asset!=null&&r.afterReserves!=null&&Math.round(r.afterReserves*100)<0:Math.round(r.cash * 100) < Math.round(r.reservedCash * 100)) ? ' · Shortfall' : '') + '</span><strong>' + formatMoney(data.flow?r.afterReserves:r.cash) +
-      '</strong></summary><dl>' + entries.map(([label, value]) => '<div><dt>' + label +
+      '</strong></summary>' + (events.has(r.month) ? '<ul class="cal-events">' + eventList(events.get(r.month)) + '</ul>' : '') + '<dl>' + entries.map(([label, value]) => '<div><dt>' + label +
       '</dt><dd>' + (typeof value==='string'?escape(value):formatMoney(value)) + '</dd></div>').join('') + '</dl></details>';
   });
   const body=data.flow?details.slice(0,12).join('')+'<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>':details.join('');
-  return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2><p>' + escape(heading) +
+  const upcoming = [...events.entries()].sort(([a], [b]) => a - b).slice(0, 6);
+  const eventsCard = '<div class="cal-upcoming"><h3>Dated events</h3>' + (upcoming.length ? '<ul class="cal-events">' + upcoming.map(([month, list]) =>
+    '<li><b>' + escape(formatMonth(monthLabel(data.asOf, month))) + '</b><ul>' + eventList(list) + '</ul></li>').join('') + '</ul>'
+    : '<p class="extra">No dated events are recorded for these months. Add known events in Settings.</p>') + '</div>';
+  return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2>' + eventsCard + '<p>' + escape(heading) +
     '</p><p class="extra">' + (baseline.provisional ? 'Provisional · ' : '') +
     'Month-end checking less required household holdback. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
     body + '</section>';
 }
 
+// Plan (wireframe 3.8): coverage bridge, payoff card, sweeps. The month-by-month view lives on
+// Calendar only, so Plan no longer repeats it (audit item 9).
 function planView(data, forecastResult, sample, url) {
-  const { baseline } = forecastResult;
-  const independence = independenceBrief({ data, ...forecastResult, sample, url });
-  const forecast = '<div class="shortcuts">' +
-    row('Adjust the plan','Spending, income and reserve inputs','',url('/inputs')) +
-    (baseline.confidence.status==='Ready' ? row('Data Confidence','Check assumptions and missing records','',url('/confidence')) : '') +
-    row('Master Data','Review recorded values','',url('/master-data')) + '</div>';
-  const current = data.flow?datedPosition(data,baseline):baseline.current;
-  if (!sample) return independence + '<div class="columns"><section class="rail"><h2>Household plan</h2><p class="copy">Forecast · monthly spending</p><div class="sum">' +
-    formatMoney(current?.normalizedSpending) + '</div>' + forecast +
-    '</section>' + monthlyCalendar(data, baseline, url) + '</div>';
-  return independence + '<div class="columns"><section class="rail"><h2>Checking forecast</h2>' +
-    '<div class="segments" role="group" aria-label="Savings transfer"><button type="button" data-protect="no" aria-pressed="true">As scheduled</button><button type="button" data-protect="yes" aria-pressed="false">Keep the floor</button></div>' +
-    '<label class="toggle"><input data-late type="checkbox"> Dividend arrives late</label><div class="result" data-result aria-live="polite"></div>' +
-    forecast + '</section><section class="book"><h2>Coming up</h2><p class="copy">Fictional scheduled movements · ' + cardDueNote + '</p><dl data-calendar></dl></section></div>' + monthlyCalendar(data, baseline, url);
+  return planScreen({ data, baseline: forecastResult.baseline, url });
 }
 
 // Today (wireframe 3.1): coverage ring, net worth, one Needs Attention card, quiet links.
@@ -182,12 +157,11 @@ export function coverageRing(coverage) {
 }
 
 function coverageCard(data, baseline, url) {
-  const r = datedPosition(data, baseline);
-  const known = Number.isFinite(r?.coverage);
-  const month = r ? ' (' + formatMonth(monthLabel(data.asOf, r.month)) + ')' : '';
-  const sentence = known ? 'Rentals and investments cover ' + formatPercent(r.coverage) + ' of monthly spending without paychecks' + month + '.' +
-    (baseline.provisional || data.rentalStart ? ' Provisional.' : '') : 'Coverage is unknown. Check spending and rental inputs.';
-  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(r?.coverage) +
+  const facts = coverageFacts(data, baseline);
+  const month = facts ? ' (' + formatMonth(monthLabel(data.asOf, facts.month)) + ')' : '';
+  const sentence = facts?.coverage != null ? 'Coverage ' + coverageLabel(facts, formatPercent) + month + '. ' + COVERAGE_DEFINITION +
+    (facts.provisional || data.rentalStart ? ' Provisional.' : '') : 'Coverage is unknown. Check spending and rental inputs.';
+  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(facts?.coverage) +
     '<p class="copy">' + escape(sentence) + '</p><a class="flow-link" href="' + url('/money-flow') + '">See Money Flow →</a></section>';
 }
 
@@ -199,8 +173,10 @@ function netWorthCard(records, sample) {
       signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample</small></div>' + trend(sample.history) + '</section>';
   }
   const total = records?.sections ? masterDataTotals(records).estimatedNetWorth : null;
-  return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Estimate · Master Data</small></div>' +
+  // Card balances aren't in Master Data, so a known total is still partial (audit item 4).
+  return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>' + (total == null ? 'Estimate · Master Data' : 'Partial · Master Data') + '</small></div>' +
     '<div class="sum">' + (total == null ? 'Unknown' : formatMoney(total)) + '</div>' +
+    (total == null ? '' : '<p class="extra m-partial">Card balances not recorded, so not subtracted.</p>') +
     '<p class="extra">Saved assets and property equity. The year-to-date chart is pending a reconciled balance history.</p></section>';
 }
 

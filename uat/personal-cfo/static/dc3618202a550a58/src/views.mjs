@@ -1,8 +1,9 @@
-import { allocationReview, datedPosition, payoffBridge, sweepPlan, sweepTransfers, assumptions, countedSpending, loans, monthLabel, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
+import { allocationReview, datedPosition, payoffBridge, payoffTarget, sweepPlan, sweepTransfers, assumptions, countedSpending, loans, monthLabel, mortgageSavingsProgress, propertyCashAvailability, rentalFields, scenarios } from './engine.mjs';
 import { payoffCoverage, payoffMonthLabel, payoffProjection, payoffTimeline } from '../assets/payoff.mjs';
 import { alfredHome } from './environment.mjs';
 import { formatMoney, formatMonthly, formatPercent } from './format.mjs';
 import { masterDataTotals } from './master-data.mjs';
+import { BASEMENT_RULE, cashPools, BONUS_NOTE, COVERAGE_DEFINITION, DISPLAY_MONTHS, EXTRAPOLATED, coverageFacts, coverageLabel, displayStart, extrapolated } from './plan-facts.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
@@ -12,7 +13,7 @@ const money = value => formatMoney(value);
 function coverageNote(data,baseline,current){
   if(!current) return '';
   const reason=baseline.provisional || data.rentalStart ? ' Provisional · Based on forecast inputs and rental estimates.' : '';
-  return '<p class="muted">'+e(date(data.asOf,current.month))+' · At 100%, income from rentals and investments covers monthly spending without paychecks.'+reason+'</p>';
+  return '<p class="muted">'+e(date(data.asOf,current.month))+' · '+e(COVERAGE_DEFINITION)+reason+'</p>';
 }
 const pct = value => formatPercent(value);
 function field(name, label, value, type = 'number') {
@@ -99,24 +100,23 @@ function bridgePanel(data, baseline) {
   if (!b) return '';
   const at = month => month === -1 ? 'Already funded' : date(data.asOf,month);
   const step = b.schedule.find(r => r.freed > 0);
-  const target = b.target;
+  const owner = payoffTarget(data);
+  const target = b.target ?? owner.month;
   const delta = b.monthsOffPlan;
-  const panels = (data.flow?'<p>Share of monthly household spending covered by rental net, basement rent and cash distributions. Paychecks and transfers excluded. This measures spending coverage, not loan funding or durable independence.</p>':'')+summary([
+  const facts = coverageFacts(data, baseline);
+  const panels = '<p>' + e(COVERAGE_DEFINITION) + '</p>' + summary([
     ...(data.flow?[
-      ['Basement rent → Financial Freedom · no reserve',money(b.basement)],
-      ['Rentals including basement ÷ spending',b.basement==null?'Unavailable':pct((b.rent+b.basement)/b.spending)],
+      ['Basement rent → Financial Freedom · no reserve',b.basement==null?'Not recorded':money(b.basement)],
       ['Distributions',data.flow.missingDistribution?'Unavailable · excluded':money(b.distributions)],
       ['Rental snapshot',data.snapshotAsOf?.slice(0,10)??'Unavailable'],
       ['Household inputs carried from',data.planningContext?.asOf??data.asOf]
     ]:[]),
-    ['Rentals and distributions · ' + at(b.month ?? data.rentalStart ?? 0), pct(b.current)],
-    ['Rentals and distributions after payoff', pct(b.totalAfter)],
-    ['Rentals alone today', pct(b.rentBefore)],
-    ['Rentals alone after payoff', pct(b.after)],
+    ['Coverage · ' + at(facts?.month ?? b.month ?? data.rentalStart ?? 0), coverageLabel(facts, pct)],
+    ['Coverage after payoff (what-if)', pct(b.totalAfter)],
     ['Rental net plus distributions', money(b.rent) + ' + ' + (data.flow?.missingDistribution&&!b.distributions?'Unavailable':money(b.distributions))],
     ['Monthly spending including irregular costs', money(b.spending)],
     ['Spending with escrow retained', money(b.residual)],
-    ['Conservative coverage today', pct(b.conservative)],
+    ['Conservative scenario coverage (what-if)', pct(b.conservative)],
     ['Conservative durable date', baseline.provisional ? 'Pending verification' : b.durable == null ? 'Not reached in forecast' : at(b.durable)]
   ]);
   const milestones = b.schedule.length ? '<h3>Plan vs actual · payoff</h3>' + summary([
@@ -124,8 +124,11 @@ function bridgePanel(data, baseline) {
     ['Transfer per month', money(data.mortgageSavings.monthlyTransfer)],
     ['Savings evidence', data.basis?.['mortgageSavings.balance']?.asOf || data.financialProfile?.asOf || data.planningContext?.asOf || 'Date pending'],
     ['Savings yield', b.annualYield == null ? '0% assumed · no rate recorded' : pct(b.annualYield) + ' · ' + (data.mortgageSavings.annualYield != null ? 'Settings' : 'historical estimate')],
-    ['Original target', shortMonth(target) || 'Pending'], ['Rebased funding estimate', at(b.crossing)],
-    ['Projected shortfall at original target', b.targetGap == null ? 'Outside projection' : money(b.targetGap)],
+    ['Your target' + (owner.source ? ' · ' + owner.source : ''), shortMonth(target) || 'Pending'],
+    ['Projected payoff', at(b.crossing) + (extrapolated(data, b.crossing) ? ' · ' + EXTRAPOLATED : '')],
+    ['Still short at your target', b.targetGap == null ? 'Outside projection' : money(b.targetGap)],
+    ...owner.others.map(([label, month]) => [label + ' · not your target', shortMonth(month)]),
+    ['Bonuses', BONUS_NOTE],
     ['Timing vs target', delta == null ? 'Pending' : delta === 0 ? 'On target' : Math.abs(delta) + ' months ' + (delta > 0 ? 'later' : 'earlier')],
     ['First payment avoided if paid off', step ? at(step.month) + ' · ' + money(step.freed) : 'Beyond projection'],
     ['Share of take-home saved before → after', pct(data.w2 > 0 ? data.mortgageSavings.monthlyTransfer / data.w2 : null) + ' → ' + pct(step?.rate)],
@@ -148,7 +151,7 @@ function bridgePanel(data, baseline) {
 
 function oracle(data,b,at){
   if(!b.options) return b.pending?'<p>'+e(b.pending)+'</p>':'';
-  return '<h3>Payoff funding · contribution bridge</h3><p>Estimate only. Undated or gross bonuses and refunds are excluded. Direct deposits and property sweeps never enter unrestricted checking. Missing rates and contributions remain unknown.</p>'+
+  return '<h3>Payoff funding · contribution bridge</h3><p>Estimate only. '+e(BONUS_NOTE)+' Direct deposits and property sweeps never enter unrestricted checking. Missing rates and contributions remain unknown.</p>'+
     summary([['Dedicated principal coverage',pct(b.principal>0?b.saved/b.principal:null)],
       ['Fixed savings goal',money(data.mortgageSavings.target)],
       ...Object.entries(b.streams??{}).map(([k,v])=>[({transfer:'Paycheck savings',basement:'Basement rent',events:'Dated bonuses and refunds',sweeps:'Quarterly transfers',earned:'Savings interest',principal:'Scheduled principal reduction'})[k]+' through target or funding',k==='earned'&&b.annualYield==null?'Unavailable':money(v)]),
@@ -205,7 +208,7 @@ function planningNotes(data) {
     '<p>Annual gross pay and rental estimates are comparison figures. The monthly forecast uses net pay and rental distributions.</p>' +
     summary([...plan.income.map(r => [r[1] + ' · annual', money(r[3])]),
       ['Gross compensation', money(plan.grossCompensation)], ['Monthly rental estimate', money(plan.rentalNet)],
-      ['Full mortgage payment', money(plan.payment)], ['Monthly escrow', money(plan.escrow)], ['Payoff target', plan.mortgageTarget]]) +
+      ['Full mortgage payment', money(plan.payment)], ['Monthly escrow', money(plan.escrow)], ['Master Data target month', plan.mortgageTarget]]) +
     '<p>Only dated, quantified cash movements enter the schedule. Targets and scenarios stay separate.</p>' +
     group('Event register', plan.events) + group('Goals', plan.goals) + group('Decision rules', plan.rules) + '</details>';
 }
@@ -274,8 +277,8 @@ export function dates(result, asOf) {
 
 // The headline's color comes from its status, never from the element (CF-5, DS-V1):
 // a forecast date is accent, needs verification is amber, not yet credible is danger, no date is plain text.
-function dateHeadline(state, asOf) {
-  if (state.durable != null) return { text: date(asOf, state.durable), status: 'forecast' };
+function dateHeadline(state, asOf, data = null) {
+  if (state.durable != null) return { text: date(asOf, state.durable) + (data && extrapolated(data, state.durable) ? ' · ' + EXTRAPOLATED : ''), status: 'forecast' };
   if (state.confidence?.status === 'Needs verification') return { text: 'Date needs verification', status: 'attention' };
   if (state.confidence?.status === 'Not yet credible') return { text: 'Not yet credible', status: 'danger' };
   return { text: 'No durable date in this forecast', status: 'none' };
@@ -431,8 +434,9 @@ function payoffFigures(data, masterData) {
   const goal = savedTarget > 0 ? savedTarget : principal ?? balance + profile.payoff.remaining;
   const progress = mortgageSavingsProgress({ balance, target: goal });
   const funded = progress && principal !== 0 ? Math.min(1, balance / goal) : null;
-  const plan = { ...profile.payoff, remaining: principal === 0 ? 0 : progress?.remaining ?? profile.payoff.remaining };
-  const projection = payoffProjection(plan);
+  const plan = { ...profile.payoff, target: payoffTarget(data).month ?? profile.payoff.target, remaining: principal === 0 ? 0 : progress?.remaining ?? profile.payoff.remaining };
+  // Expected bonuses are excluded by default (BONUS_NOTE); the toggle below can add them as a what-if.
+  const projection = payoffProjection({ ...plan, bonusAnnual: 0 });
   return { profile, principal, balance, savedTarget, goal, progress, funded, plan, projection };
 }
 const shortMonth = month => month ? new Intl.DateTimeFormat('en-US', { month: 'short', year: 'numeric', timeZone: 'UTC' })
@@ -443,7 +447,7 @@ function payoffLine(data, masterData) {
   const { principal, balance, goal, projection } = payoffFigures(data, masterData);
   if (principal === 0) return '';
   const estimate = shortMonth(projection.date);
-  return `<a class="payoff-line" href="/decisions/payoff"><span>Payoff plan in progress · ${e(money(balance))} of ${e(money(goal))} set aside · funding estimate ${e(estimate ?? 'pending')}</span> ${chip('estimate')} <span aria-hidden="true">→</span></a>`;
+  return `<a class="payoff-line" href="/decisions/payoff"><span>Payoff plan in progress · ${e(money(balance))} of ${e(money(goal))} set aside · target ${e(shortMonth(payoffTarget(data).month) ?? 'pending')} · projected ${e(estimate ?? 'pending')} · excludes expected bonuses</span> ${chip('estimate')} <span aria-hidden="true">→</span></a>`;
 }
 
 export function payoffPlan({ data, baseline, masterData }, token) {
@@ -461,7 +465,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
   const purchaseProgress = purchaseCovered == null ? null : Math.max(0, purchaseCovered / purchasePrice);
   const principalReduction = originalPrincipal > 0 && Number.isFinite(principal) ? originalPrincipal - principal : null;
   const budget = baseline.position;
-  const toggle = (name, title, detail) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}" checked></label>`;
+  const toggle = (name, title, detail, on = true) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}"${on ? ' checked' : ''}></label>`;
   return layout('Payoff plan', `${confidenceLink(baseline, data)}${bridgePanel(data,baseline)}
     <div class="cockpit-hero payoff-plan" data-payoff-plan data-principal="${e(principal)}" data-dedicated="${e(balance)}" data-payoff-start="${e(plan.start)}" data-payoff-target="${e(plan.target)}" data-payoff-remaining="${e(plan.remaining)}" data-payoff-transfer="${e(plan.salary)}" data-payoff-rentals="${e(plan.rentalAnnual)}" data-payoff-bonus="${e(plan.bonusAnnual)}">
       ${heroBackdrop}
@@ -520,7 +524,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
             </svg>
             <figcaption><span>Plan start · ${e(payoffMonthLabel(plan.start))}</span><span class="gold">◆ Target · ${e(payoffMonthLabel(plan.target))}</span></figcaption>
           </figure>
-          <p class="date-note">${chip('forecast')} Estimate based on the funding sources below.</p>
+          <p class="date-note">${chip('forecast')} Estimate based on the funding sources below. ${e(BONUS_NOTE)}</p>
           <div class="milestone"><span aria-hidden="true">◆</span><p><strong>${e(payoffMonthLabel(plan.target))} target</strong><span>Still to fund by target: <b data-payoff-gap>${e(money(projection.targetGap))}</b></span></p></div>
           <div class="actions">${button('Open independence forecast →', '/forecast')}</div>
         </section>
@@ -531,7 +535,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
             <p class="lever-sub">Switch a funding source on or off to update the timeline.</p>
             ${toggle('transfer', 'W-2 transfer', money(plan.salary) + ' per month')}
             ${toggle('rentals', 'Rental surplus after reserves', money(plan.rentalAnnual) + ' per year once reserves are funded')}
-            ${toggle('bonus', 'Bonus to savings', money(plan.bonusAnnual) + ' per year, averaged monthly')}
+            ${toggle('bonus', 'Add expected bonus (what-if)', money(plan.bonusAnnual) + ' per year, averaged monthly · off by default because expected bonuses are excluded', false)}
             <details class="coverage-detail"><summary>Refund, reserve timing, and calculation</summary>
               ${grid(field('rentalDelay', 'Months before rental surplus is available', 0) + field('refund', 'One-time tax refund applied to payoff', null) + field('refundMonth', 'Refund month', null, 'month'))}
               <p class="muted small">Contributions start the following month. The estimate uses the stated savings rates. It excludes principal payments, savings interest, and refunds without an amount and month.</p>
@@ -595,9 +599,9 @@ export function masterDataPage(records, totals, token, saved = false) {
   return layout('Master Data', `
     ${saved ? '<p class="notice" role="status">Section saved.</p>' : ''}
     <section class="panel">
-      <h2>Financial master records</h2><p class="metric-label">Estimated net worth</p><strong class="primary-value">${e(money(totals.estimatedNetWorth))}</strong><p class="muted">Effective ${e(records.effectiveDate)} · Revision ${e(records.revision)}</p>
+      <h2>Financial master records</h2><p class="metric-label">Estimated net worth · partial, card balances not recorded</p><strong class="primary-value">${e(money(totals.estimatedNetWorth))}</strong><p class="muted">Effective ${e(records.effectiveDate)} · Revision ${e(records.revision)}</p>
       ${summary([
-        ['Total cash', money(totals.cash)], ['Total financial assets', money(totals.financialAssets)],
+        ['Cash in Master Data (A01 + A02)', money(totals.cash)], ['Total financial assets', money(totals.financialAssets)],
         ['Annual gross compensation', money(totals.grossCompensation)],
         ['Monthly gross rent', money(totals.monthlyGrossRent)], ['Annual gross rent', money(totals.annualGrossRent)],
         ['Implied annual rental costs', money(totals.impliedAnnualRentalCosts)]
@@ -613,7 +617,10 @@ export function masterDataPage(records, totals, token, saved = false) {
 export function cockpit({ data, baseline, alternatives = [], change, masterData }, token) {
   const current = datedPosition(data, baseline);
   const estimate = current ? null : estimatedRentalCoverage(data, baseline.position, masterData);
-  const coverage = current?.coverage ?? estimate?.coverage;
+  // One coverage number everywhere: the shared numerator, never a rentals-only estimate.
+  const facts = current ? coverageFacts(data, baseline) : null;
+  const coverage = facts?.coverage;
+  const part = (value, state) => value == null ? (state === 'not modeled' ? 'Not modeled' : 'Not recorded') : money(value);
   const traces = traceViews(data.snapshotMonth && data.rentalStart ? data.snapshotMonth : data.asOf);
   const figure = (name, value, formula) => traces.control(name, money(value), { basis: forecastBasis, formula, href: '/money-flow' });
   const best = baseline.confidence.status === 'Ready' && alternatives.find(({ result }) => result.status === 'Costed' && result.alternative.durable != null && baseline.durable != null && result.alternative.durable < baseline.durable);
@@ -625,7 +632,9 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
     : '<p class="coverage-lead"><b>Recorded household budget</b></p><p class="muted">Investment coverage needs verified rental cash flow and investment income.</p>';
   const position = current ? summary([
     ['Rentals (distributable)', figure('Rental cash flow', current.rentalCash, 'Rent less expenses, escrow, debt service, reserves, capital expenditures, and income taxes.')],
-    ['Other investments', figure('Investment distributions', current.investmentCash, 'After-tax distributable income across investment accounts.')],
+    ['Basement rent', part(facts?.basement.value, facts?.basement.state)],
+    ['Investment distributions', facts?.distributions.value == null ? part(null) : figure('Investment distributions', current.investmentCash, 'After-tax distributable income across investment accounts.')],
+    ['Coverage', e(coverageLabel(facts, pct))],
     ['Monthly gap remaining', figure('Monthly gap', current.gap, 'Household spending less sustainable investment cash flow, floored at zero.')],
     ['Annual gap', figure('Annual gap', current.annualGap, 'Monthly gap times 12.')],
     ['Free cash above reserve floor', figure('Available cash', current.availableCash, 'Unrestricted cash after earmarking the unfunded portion of household reserve targets.')]
@@ -634,7 +643,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
     ['Required reserves', figure('Required reserves', data.flow?current.reserveFloor:current.totalReserveTarget, 'Household and occupied property reserve targets.')],
     ['Unrestricted cash', traces.control('Unrestricted cash', money(current.opening.cash), { basis: data.basis?.cash, href: '/inputs#cash' })]
   ], true)}</details>` : cockpitBudget(baseline.position);
-  const dateCopy = baseline.durable != null ? 'Passes the durability test through ' + date(data.asOf, data.horizon - 1) + '.'
+  const dateCopy = baseline.durable != null ? 'Passes the durability test for the rest of the model run. Anything past the 60-month forecast is model-only.'
     : baseline.confidence.status === 'Ready' ? 'Binding constraint · ' + (baseline.constraint ?? 'None identified.')
       : statusText[baseline.confidence.status];
   return layout('Cockpit', `${changeBanner(change)}${confidenceLink(baseline, data)}
@@ -643,13 +652,13 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
       ${coverageNote(data,baseline,current)}
       ${data.rentalStart ? '<p class="muted">From ' + e(date(data.asOf, data.rentalStart)) + ' · first published rental month</p>' : ''}
       ${data.allRentalsExcluded ? '<p>Coverage pending rental allocation</p>' : ''}
-      ${Number.isFinite(coverage) ? `<div class="coverage">${ring(coverage, estimate ? 'Rental coverage' : 'Coverage')}<div>${coverageText}${position}</div></div>` : `<div>${coverageText}${position}</div>`}
+      ${Number.isFinite(coverage) ? `<div class="coverage">${ring(coverage, 'Coverage')}<div>${coverageText}${position}</div></div>` : `<div>${coverageText}${position}</div>`}
       <div class="actions">${button('See Money Flow →', '/money-flow')}${button('Review the inputs →', '/inputs', 'ghost')}</div>
     </section>
     <section class="hero-section" id="durable-date">${question(2, 'When can investments durably support my family?')}
       <div id="baseline-timeline">
         <p class="date-context">Durable independence · forecast · Conservative scenario</p>
-        ${statusHeadline(dateHeadline(baseline, data.asOf))}
+        ${statusHeadline(dateHeadline(baseline, data.asOf, data))}
         ${baseline.durable == null ? '' : dateTimeline(baseline, data.asOf, data.horizon)}
         <p class="date-note">${baseline.durable == null ? '' : chip('forecast') + ' ' + provisionalChip(baseline) + ' '} ${e(dateCopy)}</p>
         ${milestone(baseline, data.asOf, baseline.confidence.status === 'Ready')}
@@ -688,7 +697,7 @@ export function cockpit({ data, baseline, alternatives = [], change, masterData 
   </div>${traces.sheets()}${guideLauncher(data.environment !== 'live')}`, token, '/', '', data.environment !== 'live');
 }
 
-function coverageChart(rows, dates) {
+function coverageChart(rows, dates, data = {}) {
   const min = Math.min(0, ...rows.map(row => row.coverage ?? 0));
   const max = Math.max(1.25, ...rows.map(row => row.coverage ?? 0));
   const x = month => 32 + 528 * (month-(rows[0]?.month??0)) / Math.max(1, rows.length - 1);
@@ -702,15 +711,24 @@ function coverageChart(rows, dates) {
   }).join(' ');
   const mark = (month, cls, label) => month == null || rows.find(r=>r.month===month)?.coverage == null ? ''
     : `<circle class="${cls}" cx="${x(month)}" cy="${y(rows.find(r=>r.month===month).coverage)}" r="5"><title>${label}</title></circle>`;
+  // Audit item 6: label both axes, and say when a claimed date falls outside the chart.
+  const ticks = [0, 0.5, 1, max > 1.5 ? Math.floor(max * 2) / 2 : null].filter(t => t != null && t >= min && t <= max && t !== 1)
+    .map(t => `<text class="chart-label tick" x="2" y="${(y(t) + 4).toFixed(2)}">${Math.round(t * 100)}%</text>`).join('');
+  const picks = rows.length ? [rows[0], rows[Math.floor((rows.length - 1) / 2)], rows.at(-1)] : [];
+  const xLabels = data.asOf ? picks.map((row, i) => `<text class="chart-label x-label" x="${x(row.month).toFixed(2)}" y="186" text-anchor="${['start', 'middle', 'end'][i]}">${e(shortMonth(monthLabel(data.asOf, row.month)))}</text>`).join('') : '';
+  const last = rows.at(-1)?.month;
+  const beyond = [['First 100% crossing', dates?.first], ['Durable independence', dates?.durable]].filter(([, m]) => m != null && last != null && m > last)
+    .map(([name, m]) => `<p class="muted chart-beyond">${e(name)} · ${e(date(data.asOf, m))} · beyond this chart · ${e(EXTRAPOLATED)}</p>`).join('');
   return `<svg class="coverage-chart" viewBox="0 0 588 195" role="img" aria-label="Investment coverage over time with a 100 percent reference line">
-    <path class="axis" d="M32 24V168H560"/><line class="threshold" x1="32" x2="560" y1="${y(1)}" y2="${y(1)}"/><text class="chart-label" x="38" y="${y(1)-5}">100%</text>
+    <path class="axis" d="M32 24V168H560"/>${ticks}${xLabels}<line class="threshold" x1="32" x2="560" y1="${y(1)}" y2="${y(1)}"/><text class="chart-label" x="38" y="${y(1)-5}">100%</text>
     <path class="progress" d="${path}" fill="none"/>${mark(dates?.first, 'cross-dot', 'First crossing')}${mark(dates?.durable, 'durable-dot', 'Durable independence')}${dates?.durable == null ? mark(dates?.constraintMonth, 'constraint-dot', 'Binding constraint') : ''}
-  </svg>`;
+  </svg>${beyond}`;
 }
 
 export function forecast({ data, baseline, scenario = 'base', change }, token) {
   const all=baseline.forecasts[scenario];
-  const rows=data.flow?all?.slice(data.flow.start,data.flow.start+60):all;
+  // Audit item 7: every screen shows the rolling 60-month forecast. Later months are model-only.
+  const rows=all?.slice(displayStart(data),displayStart(data)+DISPLAY_MONTHS);
   const budget = !rows && recordedBudget(baseline.position);
   const savings = !rows && plannedSavings(data);
   const state = { ...baseline.scenarioDates?.[scenario], confidence: baseline.confidence };
@@ -725,11 +743,11 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
   const datesCard = `<div class="forecast-dates">
     <div class="forecast-date">
       <p class="date-context">Durable independence date ${state.durable != null ? chip('forecast') + ' ' + provisionalChip(state) : ''}</p>
-      ${statusHeadline(dateHeadline(state, data.asOf))}
+      ${statusHeadline(dateHeadline(state, data.asOf, data))}
     </div>
     <div class="forecast-date forecast-crossing">
       <p class="date-context">First crossing · Milestone only</p>
-      ${statusHeadline(state.first != null ? { text: date(data.asOf, state.first), status: 'milestone' } : rows ? { text: 'Not reached', status: 'none' } : { text: 'Pending', status: 'attention' })}
+      ${statusHeadline(state.first != null ? { text: date(data.asOf, state.first) + (extrapolated(data, state.first) ? ' · ' + EXTRAPOLATED : ''), status: 'milestone' } : rows ? { text: 'Not reached', status: 'none' } : { text: 'Pending', status: 'attention' })}
     </div>
   </div>`;
   return layout('Forecast', `${changeBanner(change)}${confidenceLink(baseline, data)}
@@ -738,7 +756,7 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
       ${datesCard}
       ${baseline.confidence.status === 'Needs verification' ? '<p class="callout">Confirm inputs to verify the forecast.</p>' : ''}
       ${state.durable == null && state.constraint && baseline.confidence.status === 'Ready' ? `<p class="callout">Binding constraint · ${e(state.constraint)}</p>` : ''}
-      ${rows ? `${coverageChart(rows, state)}<p class="legend"><span class="gold">◆ First 100% crossing</span><span class="accent">● Durable independence date</span></p>
+      ${rows ? `${coverageChart(rows, state, data)}<p class="legend"><span class="gold">◆ First 100% crossing</span><span class="accent">● Durable independence date</span></p>
         ${traceMonth('First 100% crossing', state.first)}${traceMonth('Durable independence', state.durable)}
         ${traceMonth('Binding constraint month', state.durable == null && baseline.confidence.status === 'Ready' ? state.constraintMonth : null)}
         <details><summary>View as table</summary><div class="table" tabindex="0"><table><thead><tr><th scope="col">Month</th><th scope="col">Coverage</th><th scope="col">Reserve floor</th></tr></thead>
@@ -887,8 +905,19 @@ const debtControls = (prefix, debt) => grid([
   field(prefix + '.balance', 'Outstanding principal', debt?.balance),
   field(prefix + '.annualRate', 'Annual interest rate (decimal)', debt?.annualRate),
   field(prefix + '.payment', 'Monthly principal and interest', debt?.payment),
-  field(prefix + '.payoffMonth', 'Scheduled payoff month (0 = forecast start)', debt?.payoffMonth)
+  field(prefix + '.payoffMonth', 'Loan schedule end month, from amortization, not your payoff target (0 = forecast start)', debt?.payoffMonth)
 ].join(''));
+// Audit item 10: required is never below the six-month floor, and a blank balance leaves the gap
+// unknown instead of counting as zero.
+export function reserveStatus(r, floor) {
+  const emergency = (r.kind || (/^emergency/i.test(r.name ?? '') ? 'emergency' : '')) === 'emergency';
+  const target = Number.isFinite(r.target) ? r.target : null;
+  const required = emergency && Number.isFinite(floor) ? Math.max(target ?? 0, floor) : target;
+  const balance = Number.isFinite(r.balance) ? r.balance : null;
+  const gap = required == null || balance == null ? null : Math.max(0, required - balance);
+  return '<p class="muted reserve-status">Required ' + e(required == null ? 'unknown' : money(required) + (emergency && required === floor ? ' · six-month floor' : '')) +
+    ' · current ' + e(balance == null ? 'not recorded' : money(balance)) + ' · gap ' + e(gap == null ? 'unknown until the current balance is recorded' : gap === 0 ? '$0 · fully funded' : money(gap)) + '</p>';
+}
 function list(key, rows, row) {
   return `<div class="collection" data-collection="${key}"><div class="rows">${rows.map((value, index) => row(key + '.' + index, value)).join('')}</div>
   <template>${row(key + '.__index__', {})}</template><button type="button" class="quiet" data-add>Add row</button></div>`;
@@ -1006,7 +1035,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     ${grid(field('irregular', 'Annual irregular spending', data.irregular) + field('irregularMonth', 'Annual expense month (0 = spread across the year)', data.irregularMonth))}
     ${evidence('basis.irregular', basis.irregular, 'Irregular spending basis')}`)}
   ${inputGroup('income', 'Income', grid(field('w2', 'Monthly after-tax W-2 income', data.w2)) + evidence('basis.w2', basis.w2, 'Income basis'))}
-  ${inputGroup('cash', 'Cash & liquidity', grid(field('cash', 'Recorded household cash', data.cash)) + (baseline?.current ? summary([['Liquid after payoff allocation',money(datedPosition(data,baseline)?.opening.cash)],['After reserves',money(datedPosition(data,baseline)?.availableCash)]]) : '') + evidence('basis.cash', basis.cash, 'Unrestricted cash basis'))}
+  ${inputGroup('cash', 'Cash & liquidity', grid(field('cash', 'Recorded household cash', data.cash)) + (data.flow ? '<h3>How the totals add up</h3>' + summary(cashPools(data).lines.map(l => [l.label + (l.sub ? ' · ' + l.sub : ''), l.value == null ? 'Unknown' : money(l.value)])) + '<p class="muted">' + e(BASEMENT_RULE) + '</p>' : '') + (baseline?.current ? summary([['Liquid after payoff allocation',money(datedPosition(data,baseline)?.opening.cash)],['After reserves',money(datedPosition(data,baseline)?.availableCash)]]) : '') + evidence('basis.cash', basis.cash, 'Unrestricted cash basis'))}
   ${inputGroup('mortgage', 'Primary residence mortgage', select('homeDebtState', 'Mortgage status', debtState(data.homeDebt), mortgageOptions) +
     debtControls('homeDebt', data.homeDebt) + evidence('basis.homeDebt', basis.homeDebt, 'Mortgage basis'))}
   ${inputGroup('investments', 'Investments', '<p>One cash-flow model per account.</p>' + accounts +
@@ -1018,7 +1047,8 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     <p>Enter reserve balances separately from unrestricted cash. Enter property targets in DealStack.</p>
     ${list('reserves', data.reserves ?? [], (p, r) => editable(grid(field(p + '.name', 'Reserve name', r.name, 'text') +
       select(p + '.kind', 'Reserve type', r.kind || (/^emergency/i.test(r.name ?? '') ? 'emergency' : ''), [['emergency', 'Emergency'], ['other', 'Other required reserve']]) +
-      field(p + '.balance', 'Current balance', r.balance) + field(p + '.target', 'Required balance', r.target)) + evidence(p + '.evidence', r.evidence, 'Reserve evidence')))}
+      field(p + '.balance', 'Current balance (blank = not recorded)', r.balance) + field(p + '.target', 'Required balance (blank or 0 uses the six-month floor)', r.target)) +
+      reserveStatus(r, householdEmergencyTarget) + evidence(p + '.evidence', r.evidence, 'Reserve evidence')))}
     ${evidence('basis.reserves', basis.reserves, 'Household reserves basis')}`)}
   ${inputGroup('cash-plans', 'Savings and property cash', `
     <h3>Financial Freedom</h3>
@@ -1033,7 +1063,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     <p>Checking plans are evidence. Forecast transfers use the quarterly excess above each floor. Count mortgage and escrow once.</p>
     ${list('propertyCashPlans', data.propertyCashPlans ?? [], cashPlanFields)}`)}
   ${inputGroup('assumptions', 'Assumptions', grid(field('asOf', 'Forecast start', data.asOf, 'month') +
-    field('horizon', 'Forecast horizon (months)', data.horizon) + field('maxAgeDays', 'Maximum source age (days)', data.maxAgeDays)) +
+    field('horizon', 'Model horizon (months) · screens show 60 months, later dates are marked extrapolated', data.horizon) + field('maxAgeDays', 'Maximum source age (days)', data.maxAgeDays)) +
     (data.forecastDraftSettings ? '<p>Provisional settings are prefilled for blank fields. Enter annual rates as decimals and edit the inputs to replace the defaults.</p>'
       : '<p>Enter annual rates as decimals. Conservative values and the horizon remain owner inputs.</p>') +
     '<p>Zero adjustment keeps the original property or investment rate. A missing underlying rate is still an estimate.</p>' +
@@ -1101,6 +1131,14 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
     return `<tr><th scope="row"><a href="/decisions?type=${type}&amp;edit=1">${e(name)}</a>${best?.type === type ? '<span class="rank-badge">Best costed decision</span>' : ''}</th>
       <td>${e(dateHeadline(baseline, data.asOf).text)}</td><td>${e(comparisonState(baseline, result))}</td><td>${Number.isFinite(result?.annualDelta) ? e(money(result.annualDelta)) : 'Cash-flow estimate needed'}</td><td>${Number.isFinite(result?.capital) ? e(money(result.capital)) : 'Cost estimate needed'}</td><td>${result?.status === 'Costed' ? result.propertyReservesOK ? 'Funded' : 'Below target' : 'Reserve check pending'}</td></tr>`;
   }).join('')}</tbody></table></div>`;
+  // Audit item 11: when nothing can be ranked, say exactly what's missing instead of a wall of "Incomplete".
+  const notCosted = types.filter(([type]) => resultFor(type)?.status !== 'Costed');
+  const forecastIssues = baseline.confidence.status === 'Ready' ? [] : baseline.confidence.issues ?? [];
+  const notReady = ranked.length ? '' : `<section class="panel not-ready" id="decision-blockers"><h2>Not ready to rank yet</h2>
+    <p>No decision can be ranked until these are filled in. Nothing here is a recommendation.</p>
+    ${forecastIssues.length ? '<h3>Forecast inputs</h3><ul>' + forecastIssues.map(i => '<li><a href="' + e(i.href || '/confidence') + '">' + e(i.label) + '</a> · ' + e(i.reason || 'Needs review') + '</li>').join('') + '</ul>' : ''}
+    ${notCosted.length ? '<h3>Decision inputs</h3><ul>' + notCosted.map(([type, name]) => '<li><a href="/decisions?type=' + type + '&amp;edit=1">' + e(name) + '</a> · ' + e(resultFor(type)?.reason || blockers[type]) + '</li>').join('') + '</ul>' : ''}
+  </section>`;
   const banner = changeBanner(change) || (notice ? `<p class="notice" role="status">${e(notice)}</p>` : '');
   if (!edit) {
     // FD-5 A: kept, collapsed and clearly hypothetical. It's client-side arithmetic that never feeds the engine.
@@ -1127,13 +1165,13 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
           ['Months of FI acceleration',r.months,String]
         ].filter(([,v])=>Number.isFinite(v)).map(([k,v,format])=>[k,format(v)]))+'</details>').join('')):'';
     return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>${coverageNote(data,baseline,position)}
-      ${statusHeadline(dateHeadline(baseline, data.asOf))}${summary([
+      ${statusHeadline(dateHeadline(baseline, data.asOf, data))}${summary([
         [data.flow&&position?'Coverage · '+date(data.asOf,position.month):data.rentalStart ? 'Coverage · ' + date(data.asOf, data.rentalStart) : 'Coverage today', Number.isFinite(position?.coverage) ? pct(position.coverage) : 'Investment inputs pending'],
         ['Household reserve floor', money(position?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
       ${!best ? baseline.confidence.status === 'Ready'
         ? '<p class="callout">No costed decision moves the date sooner. Cost the incomplete decisions or adjust an alternative to compare again.</p>'
         : '<p class="callout">To compare changes to your independence date, complete the baseline inputs in Data confidence.</p>' : ''}
-      <div class="decision-grid" id="comparisons">${cards}</div>${allocation}
+      ${notReady}<div class="decision-grid" id="comparisons">${cards}</div>${allocation}
       <div class="actions">${button('Add rental manually', '/decisions?type=acquire&edit=1', 'primary')}
         ${button('Start from DealStack underwriting', 'https://divergentcapitalllc.com/dealstack/underwrite')}`
         + '</div><p class="muted">Underwriting stays in DealStack. Live prefill requires the owner connection.</p>'
