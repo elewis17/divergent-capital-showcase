@@ -86,10 +86,14 @@ export function accountsScreen({ data, sample, records, url, banking }) {
     // Same breakdown as signed in, from the fictional accounts (Muse finding 2 on task #250).
     const of = id => sample.accounts.filter(a => a[0] === id).reduce((n, a) => n + a[2], 0);
     const rental = of('rental'), savings = of('savings'), owed = -of('card');
+    // Same pool lines as signed in (Muse finding 1 on task #250): travel and Financial Freedom
+    // are named even when the sample has none, and investments say why they aren't cash.
     const reconcile = card('How the totals add up', [
-      line('Household checking', 'Same as the total above', money(checking)), line('+ Rental checking', 'Each keeps its six-month floor', money(rental)),
-      line('= Checking', 'Including rental checking', money(checking + rental), null, true), line('+ Savings', 'Payoff fund', money(savings)),
-      line('= All cash', '', money(checking + rental + savings), null, true),
+      line('Household checking', 'Same as the total above', money(checking)), line('+ Travel fund', 'None in this sample', money(0) + ' · verified none'),
+      line('+ Rental checking', 'Each keeps its six-month floor', money(rental)),
+      line('= Checking', 'Household + travel + rental', money(checking + rental), null, true), line('+ Financial Freedom', 'House payoff fund (sample Savings)', money(savings)),
+      line('= All cash', 'Checking + Financial Freedom', money(checking + rental + savings), null, true),
+      line('Not in All cash', 'Brokerage and retirement are investments, counted in net worth', money(of('brokerage') + of('retirement'))),
       line('Card balance', 'Owed, not cash · subtracted in net worth', owed > 0 ? '−' + money(owed) : money(0) + ' · verified none')].join('') +
       '<p class="copy">Fictional balances. ' + escape(BASEMENT_RULE) + '</p>');
     return card('Checking · excluding savings', '<div class="m-big">' + money(checking) + '</div><p class="copy">Fictional balances · not connected to a bank</p>') +
@@ -132,7 +136,8 @@ export function accountsScreen({ data, sample, records, url, banking }) {
     e.value == null ? 'Unrecorded' : money(e.value) + (e.value === 0 ? ' · verified zero' : ''), url('/transactions'));
   const pools = cashPools(data);
   const reconcile = card('How the totals add up', pools.lines.map(l => line(l.label, l.sub, l.value == null ? 'Unknown' : money(l.value), null, l.total)).join('') +
-    '<p class="copy">These are the cash definitions every screen uses. ' + escape(BASEMENT_RULE) + '</p>');
+    '<p class="copy">These are the cash definitions every screen uses. ' + escape(BASEMENT_RULE) +
+    (other.length ? ' Not in All cash: ' + escape(other.map(e => e.name).join(', ')) + '. Reserves, investments and retirement are counted in net worth, not as spendable cash.' : '') + '</p>');
   return head + card('Accounts', main.map(entryLine).join('')) + reconcile +
     (other.length ? card('Other accounts', other.map(e => line(e.name, status(e), money(e.value))).join('')) : '') +
     add;
@@ -173,12 +178,17 @@ export function transactionsScreen({ data, url, params, signedIn }) {
     const planned = params.get('planned');
     // Signed the same way as the rows and the planned amount: money out is negative.
     const actual = list.reduce((n, i) => n - (Number(i.row.value) || 0), 0);
+    const dates = all.map(i => String(i.row.date ?? '')).filter(Boolean).sort();
+    const span = dates.length ? formatDate(dates[0]) + ' to ' + formatDate(dates.at(-1)) : '';
     const context = '<div class="m-chips m-filter" role="group" aria-label="Filter"><span aria-current="true">Filter · ' + escape(title) + '</span>' +
       '<a href="' + url('/transactions?view=recent') + '" aria-label="Clear filter">Clear ✕</a></div>' +
       (sourceName ? '<a class="quiet-link m-back" href="' + url(sourcePath) + '">← Back to ' + escape(sourceName) + '</a>' : '') +
       card('From ' + (sourceName ?? 'a link') + (lineName ? ' · ' + lineName : ''), [
         planned ? line('Planned', 'Monthly plan, as shown on ' + (sourceName ?? 'the source screen'), planned) : '',
-        line('Actual · listed below', list.length ? list.length + ' transaction' + (list.length === 1 ? '' : 's') : 'None yet', all.length ? formatMoney(actual) : 'Unknown · nothing imported')].join(''));
+        // Muse finding 9 on task #250: say which dates Actual covers, since Planned is a full month.
+        line('Actual · listed below', (list.length ? list.length + ' transaction' + (list.length === 1 ? '' : 's') : 'None in the imported transactions') +
+          (span ? ' · imported ' + span + (planned ? ', so compare with a full month carefully' : '') : ''),
+          !all.length ? 'Unknown · nothing imported' : list.length ? formatMoney(actual) : '$0 · verified none')].join(''));
     if (!all.length) return chips + context + card(title, '<p class="copy">No transactions are imported yet, so there\'s nothing to compare with the plan. Connect a bank or import the Rocket Money export in Settings.</p>' +
       '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Open the account ledger</a>');
     return chips + context + card(title, (list.length ? list.slice(0, 100).map(i => transactionRow(i, data, editable)).join('') :
@@ -275,7 +285,7 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     '<button type="button" class="btn" data-bills-save>Save</button><p role="status" data-bills-status></p></details>' : '';
   return (month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '') +
     businessCard + householdCard +
-    card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow) + (gaps.length ? ' · provisional' : '')) + '</div><p class="copy">' + escape(sentence) + (gaps.length ? ' ' + escape(costGapNote(gaps)) + '.' : '') + '</p>') +
+    card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow) + (gaps.length ? ' · provisional' : '')) + '</div><p class="copy">' + escape(sentence) + (gaps.length ? ' ' + escape(costGapNote(gaps)) + '.' : '') + '</p>', ' data-total') +
     '<p class="copy m-note">Tap any line to see its transactions, filtered by tag.</p>' + bills;
 }
 
@@ -299,6 +309,11 @@ export function spendingScreen({ data, sample, url, params }) {
     card('Household only · business shown in Budget', s.lines.length ? s.lines.map(l => line(l.category, '', money(l.amount) + ' · ' + formatPercent(l.share),
       url('/transactions?' + new URLSearchParams(l.category === 'Needs tag' ? { view: 'review' } : { budget: HOUSEHOLD, category: l.category })))).join('') :
       '<p class="copy">No household spending in this period.</p>') +
+    // Muse finding 3 on task #250: show how this total lines up with Budget's household Actual.
+    card('How this matches Budget', line('Household money out', 'Same transactions as Budget → Household total → Actual', money(s.out), url('/transactions?' + new URLSearchParams({ budget: HOUSEHOLD, group: 'out', from: 'budget' }))) +
+      line('− Refunds', 'Money back in a category you also spent in', s.refunds > 0 ? '−' + money(s.refunds) : money(0)) +
+      line('= Household spending', label + (s.untagged ? ' · includes ' + money(s.untagged) + ' that needs a tag' : ''), money(s.total), null, true) +
+      '<p class="copy">Business costs (rentals) and transfers are left out here and shown in Budget\'s P&amp;L. Budget compares a full month; this screen shows ' + escape(label.toLowerCase()) + ' so far.</p>') +
     (s.largest.length ? card('Largest', s.largest.map(l => line(l.description, formatDate(l.date), money(l.amount))).join('')) : '') +
     card('Non-spending', line('Transfers between accounts', s.transfers + ' this period', 'Excluded') + line('Business expenses', 'Rentals and business', 'Budget · P&L', url('/budget')));
 }
@@ -495,12 +510,17 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
     t.value === 0 ? (t.key === 'sweeps' || t.na ? '$0 · not applicable' : '$0 · assumed zero') : formatMoney(t.value);
   const note = s.transfers.some(t => t.nets && t.value == null) ? ' Basement rent isn\'t recorded yet. It comes in and goes straight to Financial Freedom, so it doesn\'t change the total.' : '';
   return chips + period +
+    // Muse finding 2 on task #250: show the paycheck so the operating total can be checked.
     card('Operating', [line('Business profit', '', s.business ? signedMoney(s.business.profit) : 'Unknown'),
-      line('Household surplus', '', signedMoney(s.surplus))].join('')) +
+      line('Paychecks (W-2) in', 'After tax', s.pay == null ? 'Unknown' : formatMoney(s.pay)),
+      line('Bills + spending out', 'Same total as Budget', s.spent == null ? 'Unknown' : formatMoney(-s.spent)),
+      line('Household surplus', 'Paychecks less bills and spending', signedMoney(s.surplus)),
+      line('= Operating cash', 'Business profit + household surplus', signedMoney(s.operating), null, true)].join('')) +
     card('Transfers · not income or spending', s.transfers.map(t => line(t.label, t.key === 'sweeps' ? (s.sweepMonth ? 'Sweep month · rental cash above the six-month floor' : 'Quarterly · none this month') : t.nets && t.value == null ? 'Not recorded yet' : '', transfer(t), drillTo(url, '*transfer'))).join('')) +
     card('By cash pool', s.pools.map(p => line(p.label, p.sub, signedMoney(p.value))).join('') +
+      line('= Pools added up', s.poolTotal == null ? s.pools.filter(p => p.value == null).map(p => p.label).join(', ') + ' unknown' : 'Matches net change in cash below', s.poolTotal == null ? 'Unknown · partial' : signedMoney(s.poolTotal), null, true) +
       '<p class="copy">Transfers move money between pools, so they change the pools but not the total. Household checking differs from Budget\'s household surplus because it adds distributions and takes out the transfers to Financial Freedom, travel and investments.</p>') +
-    card('Net change in cash', '<div class="m-big' + (s.netChange < 0 ? ' neg' : '') + '">' + (s.netChange == null ? 'Unknown' : signedMoney(s.netChange)) + '</div>' +
+    card('Net change in cash', '<div class="m-big' + (s.netChange < 0 ? ' neg' : '') + '">' + (s.netChange == null ? 'Unknown' : signedMoney(s.netChange) + (s.poolTotal == null ? ' · partial' : '')) + '</div>' +
       '<p class="copy">Operating cash, less money moved to investments. Internal transfers don\'t change it.' + escape(note) +
-      (s.netChange != null && s.poolTotal == null ? ' Some pools are unknown until every transfer is known.' : '') + '</p>');
+      (s.netChange != null && s.poolTotal == null ? ' Partial: the total is known, but it can\'t be checked against the pools until every pool is known.' : '') + '</p>');
 }

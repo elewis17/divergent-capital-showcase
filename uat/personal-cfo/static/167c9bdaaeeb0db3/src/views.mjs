@@ -738,7 +738,7 @@ function coverageChart(rows, dates, data = {}) {
   const beyond = [['First 100% crossing', dates?.first], ['Durable independence', dates?.durable]].filter(([, m]) => m != null && last != null && m > last)
     .map(([name, m]) => `<p class="muted chart-beyond">${e(name)} · ${e(date(data.asOf, m))} · beyond this chart · ${e(EXTRAPOLATED)}</p>`).join('');
   return `<svg class="coverage-chart" viewBox="0 0 588 195" role="img" aria-label="Investment coverage over time with a 100 percent reference line">
-    <path class="axis" d="M32 24V168H560"/>${ticks}${xLabels}<line class="threshold" x1="32" x2="560" y1="${y(1)}" y2="${y(1)}"/><text class="chart-label" x="38" y="${y(1)-5}">100%</text>
+    <path class="axis" d="M32 24V168H560"/>${ticks}${xLabels}<line class="threshold" x1="32" x2="560" y1="${y(1)}" y2="${y(1)}"/><text class="chart-label tick" x="2" y="${(y(1) + 4).toFixed(2)}">100%</text>
     <path class="progress" d="${path}" fill="none"/>${mark(dates?.first, 'cross-dot', 'First crossing')}${mark(dates?.durable, 'durable-dot', 'Durable independence')}${dates?.durable == null ? mark(dates?.constraintMonth, 'constraint-dot', 'Binding constraint') : ''}
   </svg>${beyond}`;
 }

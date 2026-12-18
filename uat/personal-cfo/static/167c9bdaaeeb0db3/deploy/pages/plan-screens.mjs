@@ -15,7 +15,9 @@ export function coverageBridge(data, baseline) {
   if (!c) return card('Coverage bridge', '<p class="copy">Unknown. The rental and spending forecast isn\'t ready. Check Settings.</p>');
   const part = (value, state) => state === 'recorded' ? perMonth(value) : state === 'not modeled' ? 'Not modeled' : 'Unknown · ' + state;
   return card('Coverage bridge', [
-    line('Business income', 'Rent after vacancy, distributions and basement rent', perMonth(c.businessIncome)),
+    // Muse finding 5 on task #250: only name what the income actually includes.
+    line('Business income', 'Rent after vacancy' + (c.distributions.state === 'recorded' ? ' + distributions' : ' · distributions ' + c.distributions.state) +
+      (c.basement.state === 'recorded' ? ' + basement rent' : ' · basement rent ' + c.basement.state), perMonth(c.businessIncome)),
     line('Business costs', 'Expenses, mortgage with escrow, capital and reserves', c.businessCosts == null ? 'Unknown' : perMonth(-c.businessCosts)),
     line('Business profit', 'What coverage counts', perMonth(c.numerator), null, true),
     '<details class="m-nest"><summary>What makes up business profit</summary>' +

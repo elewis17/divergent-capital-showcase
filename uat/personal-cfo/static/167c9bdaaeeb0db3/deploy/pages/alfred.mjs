@@ -97,7 +97,7 @@ export function monthlyCalendar(data, baseline, url, now) {
   const eventList = list => list.map(e => '<li>' + escape(e.label) + (Number.isFinite(e.amount) ? ' · ' + formatMoney(Math.abs(e.amount)) : '') + '</li>').join('');
   const details = rows.map(r => {
     const fund=schedule?.find(item=>item.month===r.month);
-    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['Take-home pay',r.w2],['Expense transfer · internal',data.flow.expense],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['Distributions',data.flow.missingDistribution?null:r.investmentCash],['Draws',r.draw],['Spending',-r.spending],['Contributions',-r.contribution],['Obligations',-r.obligations],['Sale',r.saleProceeds],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
+    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['+ Take-home pay · W-2 only',r.w2],['Personal → Expense · internal, not added',data.flow.expense==null?null:'Moves '+formatMoney(data.flow.expense)+' · nets to $0'],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['+ Distributions · brokerage, separate from pay',data.flow.missingDistribution?null:r.investmentCash],['Draws',r.draw],['Spending',-r.spending],['Contributions',-r.contribution],['Obligations',-r.obligations],['Sale',r.saleProceeds],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
       ['Net rentals', r.rentalCash], ['Distributions', r.investmentCash], ['Draws', r.draw],
       ['Sale proceeds', r.saleProceeds], ['Spending including debt', -r.spending],
       ['Obligations', -r.obligations], ['Contributions', -r.contribution], ['Payoff savings transfer', -r.payoffTransfer], ['Closing cash', r.cash],
@@ -114,7 +114,7 @@ export function monthlyCalendar(data, baseline, url, now) {
     : '<p class="extra">No dated events are recorded for these months. Add known events in Settings.</p>') + '</div>';
   return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2>' + eventsCard + '<p>' + escape(heading) +
     '</p><p class="extra">' + (baseline.provisional ? 'Provisional · ' : '') +
-    'Month-end checking less required household holdback. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
+    'Month-end checking less required household holdback. Take-home pay and distributions are two different inflows, the same two Statements shows, so neither is counted twice. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
     body + '</section>';
 }
 
@@ -290,7 +290,7 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
     '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
     escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
     links.map(([label, path]) => row(label, 'Where this lives today', '', url(path))).join('') + '</div></section>';
-  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money">' + body + '</div>' });
+  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money' + (screen === 'transactions' || screen === 'calendar' ? ' one-col' : '') + '">' + body + '</div>' });
 }
 
 // Pinned under the toolbar on Money and Plan screens only (builder package §4).

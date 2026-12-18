@@ -843,3 +843,12 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 .ring.cockpit-ring circle.ring-track{stroke:var(--dc-border,rgba(127,127,127,.35));stroke-width:9}
 .cockpit-ring .ring-number{fill:var(--dc-text);font:700 28px var(--dc-font-ui);letter-spacing:-.03em}
 .cockpit-ring .ring-label{font-size:9px;letter-spacing:.12em}
+/* Muse finding 1 on task #254: the Budget total sits at the bottom, full width, on desktop too. */
+.money>[data-total]{grid-column:1/-1}
+/* Muse finding 2 on task #254: Today's ring uses the same arc colour as the Cockpit ring. */
+.ring:not(.cockpit-ring) .ring-fill path{stroke:var(--dc-accent)}
+.ring:not(.cockpit-ring) .ring-fill circle{fill:var(--dc-accent)}
+/* Muse finding 3 on task #254: the sticky sub-tabs stop below the sticky toolbar instead of sliding under it. */
+.subnav-bar{top:calc(56px + env(safe-area-inset-top,0px))}
+/* Muse finding 6 on task #250: Transactions and Calendar are one list, so they use the full desktop width. */
+@media(min-width:1000px){.money.one-col{grid-template-columns:minmax(0,1fr)}}

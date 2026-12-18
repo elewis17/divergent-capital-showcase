@@ -155,7 +155,7 @@ export function periodRange(period, today) {
 // lines are left out (business shows in Budget). Untagged spending stays visible as "Needs tag".
 export function spendingSummary(data, rows, { from, to }) {
   const lines = new Map(), largest = [];
-  let total = 0, untagged = 0, transfers = 0, business = 0;
+  let total = 0, untagged = 0, transfers = 0, business = 0, out = 0, refunds = 0;
   const inPeriod = taggedRows(data, rows).filter(({ row }) => row.date >= from && row.date <= to && row.kind !== 'balance');
   // Money in only nets against a category that also has spending (a refund). Pay and other
   // income never count as negative spending.
@@ -170,11 +170,12 @@ export function spendingSummary(data, rows, { from, to }) {
     if (!tag.category) untagged += amount;
     lines.set(name, (lines.get(name) ?? 0) + amount);
     total += amount;
+    if (amount > 0) out += amount; else refunds -= amount;
     if (amount > 0) largest.push({ description: row.description || 'Unnamed', amount, date: row.date });
   }
   const sorted = [...lines].filter(([, v]) => cents(v) > 0).sort((a, b) => b[1] - a[1])
     .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : null }));
-  return { total, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
+  return { total, out, refunds, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
 }
 
 // ---------- Budget (the monthly plan, business first) ----------
