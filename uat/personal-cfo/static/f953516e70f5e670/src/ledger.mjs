@@ -292,3 +292,19 @@ export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconne
   return {counts,reconnect,through,excluded,ledger:{...previous,bankThrough:through,balances:previous.balances??{},history,rows,resolutions,
     bankRevision:feed.revision,bankMapping:{...mapping},observations}};
 }
+
+// One-tap sync (#279): approve a bank batch only when it's clean. Uses the saved account
+// mapping and the same checks as the manual button; anything unusual goes back to review.
+export function autoSync(previous={},feed,snapshot={}){
+  const mapping=previous.bankMapping??{};
+  if(!Object.keys(mapping).length)return {ok:false,reason:'Approve your first bank snapshot by hand so each account has a purpose.'};
+  if(feed.accounts.some(a=>!mapping[a.id]))return {ok:false,reason:'A bank account has no purpose yet. Choose one below.'};
+  if(Number.isInteger(feed.revision)&&feed.revision<=(previous.bankRevision??0))return {ok:true,upToDate:true};
+  const posted={...feed,rows:feed.rows.filter(r=>!r.pending)};
+  let proposal;
+  try{proposal=bankProposal(previous,posted,Object.fromEntries(feed.accounts.map(a=>[a.id,mapping[a.id]])),snapshot,false);}
+  catch(e){return {ok:false,reason:e.message};}
+  const {counts}=proposal;
+  if(counts.changed||counts.removed)return {ok:false,reason:counts.changed+' corrected and '+counts.removed+' removed bank rows need a look.',counts};
+  return {ok:true,ledger:proposal.ledger,counts};
+}
