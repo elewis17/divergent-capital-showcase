@@ -273,7 +273,9 @@ export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconne
     if(archived.has(r.id))throw Error('Historical posting identity conflict.');
     if(matched.has(r.id)){counts.matched++;continue;}
     if(held.has(r.id)){counts.held++;continue;}
-    const next={name,account:r.account,date:r.date,id:r.id,source:'Plaid',value:r.value,kind:r.kind==='move'?'move':'review'};
+    // Keep Plaid's merchant name and category; they were dropped here before (#285).
+    const next={name,account:r.account,date:r.date,id:r.id,source:'Plaid',value:r.value,kind:r.kind==='move'?'move':'review',
+      ...(r.description?{description:r.description}:{}),...(r.category?{category:r.category}:{})};
     const i=prior.get(r.id),before=old[i];
     const same=before&&before.account===next.account&&key(before)===key(next)&&before.kind===next.kind;
     if(!before)counts.added++;
