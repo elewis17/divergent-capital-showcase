@@ -1,0 +1,378 @@
+// Money screens from the builder package (3.2 Accounts, 3.3 Transactions, 3.4 Budget,
+// 3.5 Spending, 3.6 Safe to spend). Task #185.
+//
+// Everything renders from the household's data: the Supabase ledger when signed in, the
+// fictional sample in UAT. Missing values say Unknown or Unrecorded; nothing is filled in.
+
+import { datedPosition, monthLabel } from '../../src/engine.mjs';
+import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
+import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
+import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
+  parseRocketRules, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows } from '../../src/money.mjs';
+
+const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
+const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
+const money = value => formatMoney(value);
+// A zero in the plan is an assumption, so it says so (the page labels any bare $0 as missing evidence).
+const planZero = value => Math.round(value) === 0 ? '$0 · assumed zero' : null;
+const out = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(-value);
+const plan = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(value);
+const card = (label, body, extra = '') => '<section class="m-card"' + extra + '><h2 class="eyebrow">' + escape(label) + '</h2>' + body + '</section>';
+const line = (label, sub, value, href, strong) => {
+  const inner = '<span><' + (strong ? 'strong' : 'span') + '>' + escape(label) + '</' + (strong ? 'strong' : 'span') + '>' +
+    (sub ? '<small>' + escape(sub) + '</small>' : '') + '</span><b>' + escape(value) + '</b>';
+  return href ? '<a class="m-line" href="' + escape(href) + '">' + inner + icon('next') + '</a>' : '<div class="m-line">' + inner + '</div>';
+};
+
+// ---------- The fictional sample, shaped like the owner's ledger ----------
+//
+// UAT only. Fictional rules tag the fictional transactions the same way Rocket Money rules tag
+// real ones, so every chip, filter and rollup here runs the same code as production.
+export function sampleLedger(sample, data) {
+  const property = (data.propertyCashPlans ?? [])[0]?.name ?? 'Rental';
+  const asset = new Set(sample.accounts.map(([id]) => id));
+  const rows = sample.december.map(entry => {
+    const legs = Object.entries(entry.legs);
+    const [account, amount] = legs[0];
+    const move = legs.length > 1 && legs.slice(1).every(([id]) => asset.has(id));
+    const value = -amount / 100;
+    return { id: 'sample-' + entry.id, date: entry.date, name: account, description: entry.description, value,
+      kind: move ? 'move' : entry.review ? 'review' : value > 0 ? 'expense' : 'credit', note: entry.review ?? null };
+  });
+  const rule = (number, name, category, op = 'exactly') => ({ id: 'sample-' + number, number, category,
+    conditions: [{ field: 'name', op, value: name }], text: 'Name ' + (op === 'exactly' ? 'exactly matches' : 'contains') + ' "' + name + '" -> ' + category });
+  if (sample.rules) return { ...data, ledger: { ...data.ledger, rows, rocketRules: sample.rules.map(([name, category], i) => rule(i + 1, name, category)), budgetGroups: {}, sample: true } };
+  const rocketRules = [rule(1, 'Rent', 'Rental income'), rule(2, 'Mortgage', 'Mortgage'), rule(3, 'Management and HOA', 'Management and HOA'),
+    rule(4, 'Groceries', 'Groceries'), rule(5, 'Dining', 'Dining & Drinks'), rule(6, 'Utilities', 'Bills & Utilities'),
+    rule(7, 'Housing', 'Housing'), rule(8, 'W-2', 'Paychecks'), rule(9, 'Brokerage contribution', 'Internal Transfers')];
+  const budgetGroups = { 'Rental income': property, Mortgage: property, 'Management and HOA': property };
+  return { ...data, ledger: { ...data.ledger, rows, rocketRules, budgetGroups, sample: true } };
+}
+
+const today = (data, sample) => sample ? sample.history.at(-1)[0] : data.flow?.today ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(new Date());
+
+// ---------- Tag chips ----------
+
+export function chip(tag, data, key) {
+  const palette = budgets(data);
+  const colour = tag.source === 'review' ? 'review' : tag.source === 'move' ? 'move' : String(Math.max(0, palette.indexOf(tag.budget)) % 6);
+  const label = tag.source === 'review' ? 'Needs tag' : tag.source === 'move' ? 'Transfer · not spending' : tag.budget + ' · ' + tag.category;
+  const hint = tag.source === 'review' ? 'choose budget + category' : tag.source === 'move' ? '' : 'tap tag to change';
+  const button = '<button type="button" class="chip" data-colour="' + colour + '"' + (key ? ' data-tag-key="' + escape(key) + '"' : '') +
+    (tag.source === 'move' ? ' disabled' : '') + '>' + escape(label) + (tag.tag ? ' · ' + escape(tag.tag) : '') + '</button>';
+  return button + (hint ? '<span class="hint">' + hint + '</span>' : '');
+}
+
+function transactionRow({ row, tag }, data, selectable) {
+  const key = rowKey(row);
+  return '<div class="m-txn" data-row-key="' + escape(key) + '" data-merchant="' + escape(merchantKey(row.description)) + '">' +
+    (selectable ? '<label class="pick"><input type="checkbox" data-pick aria-label="Select ' + escape(row.description || 'transaction') + '"></label>' : '') +
+    '<span class="who"><span class="name">' + escape(row.description || 'No merchant name') + '</span><small>' + escape(formatDate(row.date)) +
+    (row.note ? ' · ' + escape(row.note) : '') + '</small><span class="tags">' + chip(tag, data, key) + '</span></span>' +
+    '<b>' + escape(formatMoney(-row.value, { statement: true })) + '</b></div>';
+}
+
+// ---------- 3.2 Accounts ----------
+
+export function accountsScreen({ data, sample, records, url, banking }) {
+  const add = banking ? '<a class="cta" href="' + url('/inputs#banking') + '">+ Add account with Plaid</a>' : '';
+  if (sample) {
+    const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: accountPurpose.Expense };
+    // Same checking figure Safe to spend starts from.
+    const checking = sample.checking / 100;
+    return card('Checking · excluding savings', '<div class="m-big">' + money(checking) + '</div><p class="copy">Fictional balances · not connected to a bank</p>') +
+      card('Accounts', sample.accounts.map(([id, name, value]) => line(name, label[id] ?? '', money(value))).join('')) +
+      add;
+  }
+  if (!data.flow) {
+    const rows = records?.sections?.find(section => section.id === 'position')?.rows ?? [];
+    return card('Accounts', rows.length ? rows.map(([, name, value]) => line(name, 'Saved in Master Data', money(value), url('/master-data'))).join('') :
+      '<p class="copy">No account balances are saved yet.</p>') + add;
+  }
+  const synced = new Map();
+  for (const o of data.ledger?.observations ?? []) if (!synced.has(o.name) || o.retrievedAt > synced.get(o.name).retrievedAt) synced.set(o.name, o);
+  const rentals = new Set((data.propertyCashPlans ?? []).map(p => p.name));
+  const status = entry => {
+    const o = synced.get(entry.name);
+    if (o) return 'Synced ' + formatDate(String(o.retrievedAt).slice(0, 10)) + ' · Plaid';
+    return entry.value == null ? 'Unrecorded · not connected' : (entry.source ?? 'Recorded') + (entry.date ? ' · ' + entry.date : '');
+  };
+  const main = data.flow.entries.filter(e => accountPurpose[e.name] || rentals.has(e.name));
+  const other = data.flow.entries.filter(e => !main.includes(e) && e.value != null);
+  const counted = main.filter(e => e.name !== 'Financial Freedom');
+  const missing = counted.filter(e => !Number.isFinite(e.value));
+  const total = counted.reduce((n, e) => n + (Number.isFinite(e.value) ? e.value : 0), 0);
+  const newest = [...synced.values()].sort((a, b) => String(b.retrievedAt).localeCompare(String(a.retrievedAt)))[0];
+  const head = card('Checking · excluding Financial Freedom', '<div class="m-big">' + (missing.length ? 'Unknown' : money(total)) + '</div>' +
+    '<p class="copy">' + (missing.length ? escape(missing.length + (missing.length === 1 ? ' account is' : ' accounts are') + ' unrecorded · ' + money(total) + ' recorded so far') :
+      newest ? 'Synced ' + escape(formatDate(String(newest.retrievedAt).slice(0, 10))) + ' · Plaid' : 'Not connected to a bank yet') + '</p>');
+  const entryLine = e => line(e.name, (accountPurpose[e.name] ?? rentalPurpose) + ' · ' + status(e),
+    e.value == null ? 'Unrecorded' : money(e.value) + (e.value === 0 ? ' · verified zero' : ''), url('/transactions'));
+  return head + card('Accounts', main.map(entryLine).join('')) +
+    (other.length ? card('Other accounts', other.map(e => line(e.name, status(e), money(e.value))).join('')) : '') +
+    add;
+}
+
+// ---------- 3.3 Transactions ----------
+
+export function transactionsScreen({ data, url, params, signedIn }) {
+  const view = ['recent', 'rules'].includes(params?.get('view')) ? params.get('view') : 'review';
+  const budget = params?.get('budget') || null, category = params?.get('category') || null;
+  const all = taggedRows(data);
+  const review = all.filter(item => item.tag.source === 'review');
+  const tabs = [['review', 'Need you · ' + review.length], ['recent', 'Recent'], ['rules', 'Rules']];
+  const chips = '<div class="m-chips" role="navigation" aria-label="Transaction views">' + tabs.map(([key, label]) =>
+    '<a href="' + url('/transactions?view=' + key) + '"' + (key === view && !budget && !category ? ' aria-current="page"' : '') + '>' + escape(label) + '</a>').join('') + '</div>';
+  if (!all.length && view !== 'rules') return chips + card('Transactions', '<p class="copy">No transactions are imported yet. Connect a bank or import the Rocket Money export in Settings.</p>' +
+    '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Open the account ledger</a>');
+  if (view === 'rules') return chips + rulesView(data, signedIn);
+  const editable = signedIn || data.ledger?.sample;
+  if (budget || category) {
+    const list = filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD));
+    const title = budget === '*business' ? 'Business and rentals' : [budget, category].filter(Boolean).join(' · ');
+    return chips + card(title, (list.length ? list.slice(0, 100).map(i => transactionRow(i, data, editable)).join('') :
+      '<p class="copy">No transactions are tagged ' + escape(title) + ' yet.</p>') + '<a class="quiet-link" href="' + url('/transactions?view=recent') + '">Show all transactions</a>') + editor(editable);
+  }
+  const recent = all.filter(i => i.tag.source !== 'review').slice(0, 50);
+  return chips + (view === 'review' ? card('Review', review.length ? review.slice(0, 50).map(i => transactionRow(i, data, editable)).join('') :
+    '<p class="copy">Every transaction has a tag.</p>') : '') +
+    card('Recent', recent.length ? recent.map(i => transactionRow(i, data, editable)).join('') : '<p class="copy">Nothing tagged yet.</p>') +
+    (editable ? '<button type="button" class="cta" data-rule-from-selection disabled>Create rule from selection</button>' : '') + editor(editable);
+}
+
+function describe(rule) {
+  const part = c => c.field === 'name' ? 'Name ' + (c.op === 'exactly' ? 'is' : 'contains') + ' "' + c.value + '"' :
+    c.field === 'amount' ? 'amount ' + formatMoney(c.value) : 'after ' + c.value;
+  return (rule.conditions ?? []).map(part).join(' and ');
+}
+
+function rulesView(data, signedIn) {
+  const rules = data.ledger?.rocketRules ?? [], flagged = data.ledger?.rocketFlagged ?? [];
+  const merchants = Object.entries(data.ledger?.merchantRules ?? {});
+  const list = rules.length ? rules.map(r => line(describe(r), (r.tag ? r.tag + ' tag · ' : '') + budgetLabel(r.category, data), r.category)).join('') :
+    '<p class="copy">No Rocket Money rules are imported yet.</p>';
+  return card('Rocket Money rules · in order', list) +
+    (flagged.length ? card('Not applied', flagged.map(r => line(r.text, r.reason, 'Flagged')).join('')) : '') +
+    card('Merchant rules', merchants.length ? merchants.slice(0, 50).map(([key, value]) => line(key, 'Future transactions from this merchant', typeof value === 'string' ? value : value.category)).join('') :
+      '<p class="copy">Tag a transaction and tick "future transactions" to add one.</p>') +
+    (signedIn ? card('Import Rocket Money rules',
+      '<p class="copy">Paste your private rules list (one numbered rule per line). It stays in your signed-in records, never in GitHub or the public site. Rules it can\'t read in full are flagged, not guessed.</p>' +
+      '<label class="sr-only" for="rocket-rules">Rocket Money rules</label><textarea id="rocket-rules" rows="6" data-rocket-text></textarea>' +
+      '<button type="button" class="btn" data-rocket-preview>Preview import</button><p role="status" data-rocket-status></p>' +
+      '<button type="button" class="btn primary" data-rocket-save hidden>Save rules</button>') : '');
+}
+
+const budgetLabel = (category, data) => {
+  const tag = tagFor({ description: '', category, kind: 'expense' }, { ...data, ledger: { ...data.ledger, rocketRules: [], merchantRules: {}, categoryOverrides: {} } });
+  return tag.budget ?? 'Transfer';
+};
+
+function editor(editable) {
+  if (!editable) return '';
+  return '<dialog class="tag-editor" data-tag-editor aria-labelledby="tag-editor-title"><form method="dialog">' +
+    '<h2 id="tag-editor-title">Change tag</h2><p class="copy" data-editor-what></p>' +
+    '<label>Budget<select data-editor-budget></select></label>' +
+    '<label>Category<select data-editor-category></select></label>' +
+    '<label>Or a new category<input data-editor-new maxlength="100" autocomplete="off"></label>' +
+    '<label class="toggle"><input type="checkbox" data-editor-rule> Also tag future transactions from <span data-editor-merchant>this merchant</span></label>' +
+    '<p role="status" data-editor-status></p><div class="actions"><button value="cancel" class="btn">Cancel</button>' +
+    '<button type="button" class="btn primary" data-editor-save>Save tag</button></div></form></dialog>';
+}
+
+// ---------- 3.4 Budget, business first ----------
+
+export function budgetScreen({ data, baseline, url, signedIn }) {
+  const position = datedPosition(data, baseline) ?? baseline.current;
+  const business = businessPlan(position);
+  const home = householdPlan(data, position);
+  const drill = (budget, category) => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category }).filter(([, v]) => v)).toString());
+  const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
+  const businessCard = business ? card('Business · P&L', [
+    line('Income', ['Rent', business.distributions ? 'distributions' : null, business.basement != null ? 'basement' : null].filter(Boolean).join(' + '), plan(business.income), drill('*business')),
+    line('Expenses', 'Operating costs', out(business.expenses), drill('*business')),
+    line('Mortgage', 'Includes escrow: interest + taxes + insurance', out(business.mortgage), drill('*business', 'Mortgage')),
+    line('Fixed costs', 'Capital, reserves and tax set-aside', out(business.fixed), drill('*business')),
+    line('Business profit', '', plan(business.profit), drill('*business'), true)].join('')) :
+    card('Business · P&L', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
+  const nested = home.spending.map(s => line('· ' + s.name, '', out(s.amount), drill(HOUSEHOLD, s.name))).join('');
+  const householdCard = card('Household', [
+    line('Bills & utilities', home.bills.map(b => b.name).join(' · ') || 'No bill budgets chosen', out(home.billsTotal), drill(HOUSEHOLD, home.bills.length === 1 ? home.bills[0].name : null)),
+    line('Spending', home.spending.map(s => s.name).slice(0, 4).join(' · ') + (home.spending.length > 4 ? ' · …' : ''), out(home.spendingTotal), drill(HOUSEHOLD)),
+    '<details class="m-nest"><summary>Spending budgets</summary>' + nested + '</details>',
+    home.other ? line('Other planned costs', 'In the forecast but not a budget line (for example escrow or the home loan)', out(home.other)) : '',
+    line('Household total', '', out(home.total), drill(HOUSEHOLD), true)].join(''));
+  const flow = business && home.total != null ? business.profit - home.total : null;
+  const share = business && home.total > 0 ? business.profit / home.total : null;
+  const sentence = flow == null ? 'Unknown until both business profit and household spending are known.' :
+    'Business profit covers ' + formatPercent(share) + ' of household spending.' + (flow < 0 ? ' The gap is covered by paychecks (W-2).' : ' The rest builds savings.');
+  const bills = signedIn && home.bills.length + home.spending.length ? '<details class="m-card m-bills"><summary>Choose which budgets are bills</summary>' +
+    [...home.bills.map(b => [b.name, true]), ...home.spending.map(s => [s.name, false])].map(([name, on]) =>
+      '<label class="toggle"><input type="checkbox" data-bill="' + escape(name) + '"' + (on ? ' checked' : '') + '> ' + escape(name) + '</label>').join('') +
+    '<button type="button" class="btn" data-bills-save>Save</button><p role="status" data-bills-status></p></details>' : '';
+  return (month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '') +
+    businessCard + householdCard +
+    card('Total cash flow', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow)) + '</div><p class="copy">' + escape(sentence) + '</p>') +
+    '<p class="copy m-note">Tap any line to see its transactions, filtered by tag.</p>' + bills;
+}
+
+// ---------- 3.5 Spending ----------
+
+export function spendingScreen({ data, sample, url, params }) {
+  const period = ['week', 'quarter', 'year'].includes(params?.get('period')) ? params.get('period') : 'month';
+  const range = periodRange(period, today(data, sample));
+  const chips = '<div class="m-chips" role="navigation" aria-label="Period">' + [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([key, label]) =>
+    '<a href="' + url('/spending?period=' + key) + '"' + (key === period ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div>';
+  const rows = data.ledger?.rows ?? [];
+  if (!rows.length) return chips + card('This ' + period, '<p class="copy">No transactions are imported yet, so spending is unknown.</p>');
+  const s = spendingSummary(data, rows, range);
+  const label = { week: 'This week', month: 'This month', quarter: 'This quarter', year: 'This year' }[period];
+  return chips + card(label, donut(s) + '<p class="copy">' + escape(formatDate(range.from) + ' to ' + formatDate(range.to)) + '</p>') +
+    card('Household only · business shown in Budget', s.lines.length ? s.lines.map(l => line(l.category, '', money(l.amount) + ' · ' + formatPercent(l.share),
+      url('/transactions?' + new URLSearchParams(l.category === 'Needs tag' ? { view: 'review' } : { budget: HOUSEHOLD, category: l.category })))).join('') :
+      '<p class="copy">No household spending in this period.</p>') +
+    (s.largest.length ? card('Largest', s.largest.map(l => line(l.description, formatDate(l.date), money(l.amount))).join('')) : '') +
+    card('Non-spending', line('Transfers between accounts', s.transfers + ' this period', 'Excluded') + line('Business expenses', 'Rentals and business', 'Budget · P&L', url('/budget')));
+}
+
+// Ring segments per category, drawn without inline styles (the Pages CSP blocks them).
+function donut(s) {
+  let start = 0, arcs = '';
+  const r = 70, point = t => [90 + r * Math.sin(2 * Math.PI * t), 90 - r * Math.cos(2 * Math.PI * t)].map(v => v.toFixed(2));
+  s.lines.forEach((l, i) => {
+    const share = Math.max(0, l.share ?? 0);
+    if (share <= 0) return;
+    const end = Math.min(1, start + share);
+    const [x1, y1] = point(start), [x2, y2] = point(Math.max(start, end - 0.004));
+    arcs += '<path data-slice="' + (l.category === 'Needs tag' ? 'review' : i % 6) + '" d="M' + x1 + ' ' + y1 + 'A' + r + ' ' + r + ' 0 ' + (end - start > 0.5 ? 1 : 0) + ' 1 ' + x2 + ' ' + y2 + '"/>';
+    start = end;
+  });
+  return '<svg class="m-donut" viewBox="0 0 180 180" role="img" aria-label="Household spending ' + escape(money(s.total)) + '"><circle cx="90" cy="90" r="70"/>' + arcs +
+    '<text x="90" y="98" text-anchor="middle">' + escape(money(s.total)) + '</text></svg>';
+}
+
+// ---------- 3.6 Safe to spend ----------
+
+export function safeScreen({ data, baseline, sample, url, compare }) {
+  if (sample) {
+    const { entries, low, gap } = compare(sample);
+    const floor = sample.floor ?? 300000;
+    const incoming = entries.filter(e => e.amount > 0).reduce((n, e) => n + e.amount, 0);
+    const going = entries.filter(e => e.amount < 0).reduce((n, e) => n - e.amount, 0);
+    // Can be negative: that's how far the lowest balance falls below the floor.
+    const safe = low.balance - floor;
+    const bills = entries.filter(e => e.amount < 0).length, pay = entries.filter(e => e.amount > 0).length;
+    return card('Safe to spend', '<div class="m-big' + (safe > 0 ? ' gold' : '') + '">' + money(safe / 100) + '</div><p class="copy">' + (safe > 0 ? '' : 'Nothing is safe to spend · ') + 'Next ' + entries.length + ' scheduled items · ' + bills + ' bills · ' + pay + ' deposits · fictional</p>') +
+      card('Breakdown', [line('Current checking', '', money(sample.checking / 100)), line('Coming in', 'Paychecks and deposits', money(incoming / 100)),
+        line('Needed for bills and transfers', '', out(going / 100)), line('Lowest projected balance', formatDate(low.date), money(low.balance / 100)),
+        line('Kept as the floor', 'So checking never runs dry', out(floor / 100)), line('Safe to spend', 'Lowest balance minus the floor', money(safe / 100), null, true)].join('')) +
+      card('Watch', '<p class="copy">' + (gap ? 'Checking may dip below the floor on ' + escape(formatDate(low.date)) + '. Spending more before then makes it worse.' :
+        'Checking stays above the floor through the scheduled items.') + '</p><a class="quiet-link" href="' + url('/calendar') + '">See the calendar</a>');
+  }
+  const r = data.flow ? datedPosition(data, baseline) : null;
+  const opening = r?.opening?.cash;
+  if (!r || !Number.isFinite(opening)) return card('Safe to spend', '<div class="m-big">Unknown</div><p class="copy">Opening Personal and Expense balances aren\'t recorded, so there\'s nothing safe to measure yet.</p>' +
+    '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Record balances in the account ledger</a>');
+  const incoming = [r.w2, r.investmentCash, r.draw, r.saleProceeds].reduce((n, v) => n + (Number(v) || 0), 0);
+  const known = Number.isFinite(r.cash);
+  const going = known ? opening + incoming - r.cash : null;
+  const reserved = r.reserveAsset == null ? null : r.reservedCash;
+  const safe = Number.isFinite(r.afterReserves) ? r.afterReserves : null;
+  const month = formatMonth(monthLabel(data.asOf, r.month));
+  return card('Safe to spend', '<div class="m-big gold">' + (safe == null ? 'Unknown' : formatMoney(safe)) + '</div><p class="copy">Through the end of ' + escape(month) + ' · Personal + Expense</p>') +
+    card('Breakdown', [line('Current checking', 'Personal + Expense', money(opening)), line('Coming in', 'Take-home pay and distributions', money(incoming)),
+      line('Bills, spending and transfers', 'Everything planned to go out', going == null ? 'Unknown' : out(going)),
+      line('Kept in reserve', reserved == null ? 'Emergency balance unrecorded' : 'Household holdback until the emergency fund is full', reserved == null ? 'Unknown' : out(reserved)),
+      line('Safe to spend', 'What\'s left after bills and the reserve', safe == null ? 'Unknown' : formatMoney(safe), null, true)].join('')) +
+    card('Watch', '<p class="copy">' + (r.reserveAsset == null ? 'The emergency balance isn\'t recorded, so the reserve can\'t be measured.' :
+      safe != null && safe < 0 ? 'Planned spending runs past the reserve this month.' : 'Rental checking and Travel are kept separate and aren\'t counted as safe to spend.') + '</p>' +
+      '<a class="quiet-link" href="' + url('/calendar') + '">See the calendar</a>');
+}
+
+// ---------- Client behaviour: tag editor, selection, rules import, bill choices ----------
+
+export function bindMoney(document, { data, stub, signedIn }) {
+  const dialog = document.querySelector('[data-tag-editor]');
+  const live = signedIn && stub?.saveLedger && !data.ledger?.sample;
+  if (dialog) bindEditor(document, dialog, data, stub, live);
+  const preview = document.querySelector('[data-rocket-preview]');
+  if (preview && live) {
+    let parsed;
+    const status = document.querySelector('[data-rocket-status]'), save = document.querySelector('[data-rocket-save]');
+    preview.onclick = () => {
+      parsed = parseRocketRules(document.querySelector('[data-rocket-text]').value);
+      status.textContent = parsed.rules.length + ' rules ready · ' + parsed.flagged.length + ' flagged and not applied';
+      save.hidden = !parsed.rules.length;
+    };
+    save.onclick = async () => {
+      save.disabled = true;
+      const ledger = { ...stub.data().ledger, rocketRules: parsed.rules, rocketFlagged: parsed.flagged };
+      if (await stub.saveLedger(ledger)) { status.textContent = 'Could not save. Reload and try again.'; save.disabled = false; } else location.reload();
+    };
+  }
+  const bills = document.querySelector('[data-bills-save]');
+  if (bills && live) bills.onclick = async () => {
+    const chosen = [...document.querySelectorAll('[data-bill]')].filter(b => b.checked).map(b => b.dataset.bill);
+    bills.disabled = true;
+    if (await stub.saveLedger({ ...stub.data().ledger, billBudgets: chosen })) {
+      document.querySelector('[data-bills-status]').textContent = 'Could not save. Reload and try again.'; bills.disabled = false;
+    } else location.reload();
+  };
+}
+
+function bindEditor(document, dialog, data, stub, live) {
+  const byKey = new Map(taggedRows(data).map(item => [rowKey(item.row), item]));
+  const groups = categoriesByBudget(data);
+  const budgetSelect = dialog.querySelector('[data-editor-budget]'), categorySelect = dialog.querySelector('[data-editor-category]');
+  const fresh = dialog.querySelector('[data-editor-new]'), ruleBox = dialog.querySelector('[data-editor-rule]');
+  const status = dialog.querySelector('[data-editor-status]');
+  let keys = [];
+  budgetSelect.replaceChildren(...budgets(data).map(b => new Option(b, b)));
+  const fill = (budget, selected) => categorySelect.replaceChildren(...(groups[budget] ?? []).map(c => new Option(c, c, false, c === selected)));
+  budgetSelect.onchange = () => fill(budgetSelect.value);
+  const open = list => {
+    keys = list.filter(k => byKey.has(k));
+    if (!keys.length) return;
+    const first = byKey.get(keys[0]);
+    const budget = first.tag.budget ?? HOUSEHOLD;
+    budgetSelect.value = budget; fill(budget, first.tag.category); fresh.value = '';
+    const merchants = [...new Set(keys.map(k => merchantKey(byKey.get(k).row.description)).filter(Boolean))];
+    dialog.querySelector('[data-editor-what]').textContent = keys.length === 1 ? (first.row.description || 'Transaction') + ' · ' + formatDate(first.row.date) : keys.length + ' transactions';
+    dialog.querySelector('[data-editor-merchant]').textContent = merchants.length === 1 ? merchants[0] : merchants.length + ' merchants';
+    ruleBox.checked = keys.length > 1; ruleBox.disabled = !merchants.length;
+    status.textContent = live ? '' : 'Fictional preview · changes show here but aren\'t saved.';
+    dialog.showModal();
+  };
+  document.addEventListener('click', event => {
+    const tagButton = event.target.closest('[data-tag-key]');
+    if (tagButton) open([tagButton.dataset.tagKey]);
+  });
+  const selection = document.querySelector('[data-rule-from-selection]');
+  const picked = () => [...document.querySelectorAll('[data-pick]:checked')].map(box => box.closest('[data-row-key]').dataset.rowKey);
+  document.addEventListener('change', event => { if (event.target.matches('[data-pick]') && selection) selection.disabled = !picked().length; });
+  selection?.addEventListener('click', () => open(picked()));
+  dialog.querySelector('[data-editor-save]').onclick = async () => {
+    const budget = budgetSelect.value, category = fresh.value.trim() || categorySelect.value;
+    if (!category) { status.textContent = 'Choose or type a category.'; return; }
+    // Keep a plain category when the budget is the usual one, so older views still read it.
+    const value = budget === (tagFor({ category, kind: 'expense' }, { ...data, ledger: { ...data.ledger, rocketRules: [], merchantRules: {}, categoryOverrides: {} } }).budget) ? category : { budget, category };
+    if (!live) {
+      for (const k of keys) {
+        const chipButton = document.querySelector('[data-row-key="' + CSS.escape(k) + '"] [data-tag-key]');
+        if (chipButton) { chipButton.textContent = budget + ' · ' + category; chipButton.dataset.colour = String(Math.max(0, budgets(data).indexOf(budget)) % 6); }
+      }
+      dialog.close();
+      return;
+    }
+    const ledger = { ...stub.data().ledger };
+    ledger.categoryOverrides = { ...ledger.categoryOverrides };
+    for (const k of keys) ledger.categoryOverrides[k] = value;
+    if (ruleBox.checked) {
+      ledger.merchantRules = { ...ledger.merchantRules };
+      for (const k of keys) { const m = merchantKey(byKey.get(k).row.description); if (m) ledger.merchantRules[m] = value; }
+    }
+    status.textContent = 'Saving…';
+    if (await stub.saveLedger(ledger)) status.textContent = 'Could not save. Reload and try again.'; else location.reload();
+  };
+}
+
+export { BUSINESS };

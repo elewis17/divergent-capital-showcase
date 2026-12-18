@@ -6,6 +6,7 @@ import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
 import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
 import { pageUrl, subnav } from './routes.mjs';
+import { accountsScreen, budgetScreen, safeScreen, sampleLedger, spendingScreen, transactionsScreen } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -55,23 +56,6 @@ function trend(history) {
     '<figcaption class="flex axis"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></figcaption></figure>';
 }
 
-function moneyView(records, sample, url, banking) {
-  const accounts = sample ? sample.accounts : records?.sections?.find(section => section.id === 'position')?.rows ?? [];
-  return '<div class="columns"><section class="rail"><h2>Account balances</h2><p class="copy">' + (sample ? 'Fictional closing balances' : 'Recorded in Master Data') + '</p><div class="shortcuts">' +
-    (banking ? row('Connect Bank','Manage accounts with Plaid','',url('/inputs#banking')) : '') +
-    (accounts.length ? accounts.map(([ , name, value]) => sample ? '<div class="account-row"><span>' + escape(name) + '</span><b>' + formatMoney(value) + '</b></div>' : row(name,'Saved balance',formatMoney(value),url('/master-data'))).join('') :
-      row('Master Data','No saved account balances','Pending',url('/master-data'))) +
-    '</div></section><section class="book"><h2>Transactions</h2>' +
-    (sample ? '<label class="finder"><span class="sr-only">Search sample transactions</span><input type="search" data-ledger-search placeholder="Find a transaction"></label>' +
-      sample.december.toReversed().map(entry => '<details class="transaction" data-transaction><summary><span>' +
-      escape(entry.description) + '<small>' + formatDate(entry.date) + (entry.review ? ' · Review' : '') +
-      '</small></span><b>' + signed(Object.values(entry.legs)[0]) + '</b></summary><dl>' +
-      Object.entries(entry.legs).map(([account, cents]) => '<div><dt>' + escape(account.replaceAll('_',' ')) + '</dt><dd>' +
-      formatMoney(cents / 100, { statement: true }) + '</dd></div>').join('') +
-      '</dl>' + (entry.review ? '<p>' + escape(entry.review) + '</p>' : '') + '</details>').join('') + '<p data-empty hidden>No matching transactions.</p>' :
-      '<p class="extra">Transaction history is pending. Your account balances and current planning inputs are available above.</p>') +
-    '</section></div>';
-}
 
 function independenceBrief({ data, baseline, alternatives, sample, url }) {
   const { status, title, basis, first, constraint, decision } = independenceFacts(data, { baseline, alternatives });
@@ -283,16 +267,19 @@ function todayView({ data, baseline, records, sample, url }) {
 // Money and Plan screens that the builder package adds. Each phase replaces its
 // placeholder with the real screen; until then the screen says where things are today.
 const screens = {
-  transactions: ['money', 'Transactions', 'Every transaction with its budget and category tag.', [['Accounts', '/?tab=money']], 'task #185'],
-  budget: ['money', 'Budget', 'Business first, then household, then total cash flow.', [['Money Flow', '/money-flow']], 'task #185'],
-  spending: ['money', 'Spending', 'Spending by your budget categories over time.', [['Accounts', '/?tab=money']], 'task #185'],
-  safe: ['money', 'Safe to spend', 'What is safe to spend, what is reserved, and why.', [['Plan', '/?tab=plan']], 'task #185'],
+  transactions: ['money', 'Transactions'],
+  budget: ['money', 'Budget'],
+  spending: ['money', 'Spending'],
+  safe: ['money', 'Safe to spend'],
   statements: ['money', 'Statements', 'Balance sheet, income statement and cash flow.', [['Master Data', '/master-data']], 'task #186'],
   calendar: ['plan', 'Calendar', '', [], '']
 };
 
-export function alfredReview({ base, tab, screen, stub, data, sample, signedIn }) {
-  if (Object.hasOwn(screens, screen ?? '')) return screenReview({ base, screen, data, sample, signedIn });
+// The Money screens read one ledger: the household's own, or the fictional sample in UAT.
+export const moneyData = (data, sample) => sample ? sampleLedger(sample, data) : data;
+
+export function alfredReview({ base, tab, screen, params, stub, data, sample, signedIn }) {
+  if (Object.hasOwn(screens, screen ?? '')) return screenReview({ base, screen, params, stub, data, sample, signedIn });
   const active = Object.hasOwn(tabs, tab ?? '') ? tab : 'today';
   const url = path => pageUrl(base, path);
   const href = key => url('/?tab=' + key);
@@ -302,7 +289,7 @@ export function alfredReview({ base, tab, screen, stub, data, sample, signedIn }
     ? evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}))
     : active === 'today' ? evaluate(data) : null;
   const view = active === 'today' ? todayView({ data, baseline: forecastResult.baseline, records: sample ? null : records, sample, url }) :
-    active === 'money' ? moneyView(sample ? null : records, sample, url, signedIn && stub.bank && data.flow) : planView(data, forecastResult, sample, url);
+    active === 'money' ? '<div class="money">' + accountsScreen({ data, sample, records: sample ? null : records, url, banking: Boolean(signedIn && stub.bank) }) + '</div>' : planView(data, forecastResult, sample, url);
   const name = tabs[active][0];
   const stamp = sample ? 'Example · Dec 13, 2026' : [records?.effectiveDate && 'Records · ' + records.effectiveDate,
     data.snapshotAsOf && 'Rentals · ' + data.snapshotAsOf.slice(0,10)].filter(Boolean).join(' · ');
@@ -312,15 +299,21 @@ export function alfredReview({ base, tab, screen, stub, data, sample, signedIn }
   return alfredShell({base,active,sub:active==='today'?null:active==='money'?'accounts':'plan',signedIn,sample,content});
 }
 
-function screenReview({ base, screen, data, sample, signedIn }) {
+function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
   const [active, name, purpose, links, task] = screens[screen];
   const url = path => pageUrl(base, path);
   const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : 'Your household') + '</span></div>';
-  const body = screen === 'calendar' ? monthlyCalendar(data, evaluate(data).baseline, url) :
+  const ledger = moneyData(data, sample);
+  const baseline = () => evaluate(data).baseline;
+  const body = screen === 'calendar' ? monthlyCalendar(data, baseline(), url) :
+    screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
+    screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
+    screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
+    screen === 'safe' ? safeScreen({ data, baseline: baseline(), sample, url, compare: compareTransfer }) :
     '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
     escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
     links.map(([label, path]) => row(label, 'Where this lives today', '', url(path))).join('') + '</div></section>';
-  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + body });
+  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money">' + body + '</div>' });
 }
 
 // Pinned under the toolbar on Money and Plan screens only (builder package §4).

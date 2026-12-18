@@ -42,10 +42,12 @@ export function seedRules(rows) {
 
 export function budgetFor(row, { rules = {}, overrides = {} } = {}) {
   if (row.kind === 'move' || row.move) return { budget: null, source: 'move', reason: 'Transfers and card payments are not spending.' };
-  const override = overrides[rowKey(row)];
+  // Money screens (task #185) may save { budget, category }; this view only needs the category.
+  const name = value => typeof value === 'string' ? value : value?.category;
+  const override = name(overrides[rowKey(row)]);
   if (override) return { budget: override, source: 'override', reason: 'Set by you.' };
   const key = merchantKey(row.description);
-  if (key && rules[key]) return { budget: rules[key], source: 'rule', reason: `Rule for "${key}".` };
+  if (key && name(rules[key])) return { budget: name(rules[key]), source: 'rule', reason: `Rule for "${key}".` };
   return { budget: null, source: 'review', reason: row.description ? 'No rule for this merchant yet.' : 'No merchant name.' };
 }
 
@@ -54,6 +56,6 @@ export function budgetFor(row, { rules = {}, overrides = {} } = {}) {
 export function budgetNames(data) {
   const names = new Set((data.spending ?? []).filter(s => s.review !== 'excluded').map(s => s.name));
   for (const r of data.ledger?.rows ?? []) if (r.category && r.kind !== 'move') names.add(r.category);
-  for (const b of Object.values(data.ledger?.merchantRules ?? {})) names.add(b);
+  for (const b of Object.values(data.ledger?.merchantRules ?? {})) names.add(typeof b === 'string' ? b : b?.category);
   return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b));
 }

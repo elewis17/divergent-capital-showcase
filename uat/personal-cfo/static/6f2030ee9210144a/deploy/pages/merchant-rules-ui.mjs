@@ -63,7 +63,7 @@ export function mountMerchantRules(container, data, stub) {
     for (const [m, b] of entries) {
       const row = el('div', null, 'merchant-rule');
       const label = el('label', m);
-      const pick = budgetSelect(names, b, `Budget for ${m}`);
+      const pick = budgetSelect(names, typeof b === 'string' ? b : b?.category, `Budget for ${m}`);
       pick.onchange = () => { if (pick.value) draft[m] = pick.value; else delete draft[m]; dirty = true; render(); };
       const remove = el('button', 'Remove');
       remove.type = 'button'; remove.className = 'btn';

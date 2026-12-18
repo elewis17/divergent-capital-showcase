@@ -1,0 +1,223 @@
+// Money screens (builder package 3.2–3.6, task #185): transaction tags, Rocket Money rules,
+// and the rollups behind Budget, Spending and Safe to spend.
+//
+// A tag is a budget plus a category, for example "Household · Dining". The category is the
+// owner's own Rocket Money category (never a new taxonomy). The budget groups it:
+// a rental's category goes to that property, "Business" to Business, the rest to Household.
+// The owner can move a category to another budget; nothing is regrouped silently.
+//
+// Sign convention follows the Rocket Money export: positive is money out.
+
+import { merchantKey, rowKey } from './merchant-rules.mjs';
+
+export const HOUSEHOLD = 'Household';
+export const BUSINESS = 'Business';
+const TRANSFER = /^(internal transfers?|transfers?|credit card payments?)$/i;
+const cents = value => Math.round(Number(value) * 100);
+
+// ---------- Rocket Money rules ----------
+//
+// A rule: { conditions: [{ field: 'name' | 'amount' | 'date', op, value }], category, tag? }
+// Ops: name contains / exactly; amount is (Rocket Money's wording) or exactly, both compare the
+// absolute amount to the cent; date after. A rule whose action is unknown is kept but never applied.
+
+export function matchRule(rule, row) {
+  if (!rule?.category || rule.unknown || !rule.conditions?.length) return false;
+  const name = String(row.description ?? '').trim().toLowerCase();
+  return rule.conditions.every(({ field, op, value }) => {
+    if (field === 'name') return op === 'exactly' ? name === String(value).trim().toLowerCase() : name.includes(String(value).trim().toLowerCase());
+    if (field === 'amount') return Number.isFinite(Number(value)) && Math.abs(cents(row.value)) === Math.abs(cents(value));
+    if (field === 'date') return op === 'after' && String(row.date) > String(value);
+    return false;
+  });
+}
+
+// Reads the owner's transcribed rule list ("12. Name exactly matches "X" AND amount is $1.00 -> Category
+// + Tax Deductible tag"). Lines it can't read in full come back as flagged, never half-applied.
+export function parseRocketRules(text) {
+  const rules = [], flagged = [];
+  for (const raw of String(text ?? '').split('\n')) {
+    const line = raw.trim().replace(/[“”]/g, '"');
+    const head = line.match(/^(\d+)\.\s+(.*?)\s*->\s*(.+)$/);
+    if (!head) continue;
+    const [, number, when, then] = head;
+    const action = then.match(/^(.*?)(?:\s*\+\s*(.+?)\s+tag)?\s*$/i);
+    const category = action[1].replace(/\s*\(.*\)\s*$/, '').trim();
+    const tag = action[2]?.trim() || null;
+    const conditions = [];
+    let readable = true;
+    for (const part of when.split(/\s+AND\s+/i)) {
+      let m;
+      if ((m = part.match(/^Name\s+(contains|exactly matches)\s+"(.+)"(?:\s+with .*)?$/i))) {
+        if (/\[[^\]]*private\]/i.test(m[2])) readable = false;
+        conditions.push({ field: 'name', op: /exactly/i.test(m[1]) ? 'exactly' : 'contains', value: m[2] });
+      } else if ((m = part.match(/^amount\s+(?:is|exactly|is exactly)\s+\$?(-?[\d,]+(?:\.\d{1,2})?)$/i))) {
+        conditions.push({ field: 'amount', op: 'exactly', value: Number(m[1].replace(/,/g, '')) });
+      } else if ((m = part.match(/^date\s+after\s+(\d{4}-\d{2}-\d{2})$/i))) {
+        conditions.push({ field: 'date', op: 'after', value: m[1] });
+      } else readable = false;
+    }
+    const unknown = /^unknown\b/i.test(category);
+    const rule = { id: 'rocket-' + number, number: Number(number), conditions, category: unknown ? null : category, tag, unknown, text: line };
+    if (!readable || unknown || !conditions.length) flagged.push({ ...rule, reason: unknown ? 'Action unknown in the screenshots. Not applied.' :
+      'Part of this rule is hidden or unreadable in this copy. Not applied.' });
+    else rules.push(rule);
+  }
+  return { rules, flagged };
+}
+
+// ---------- Budgets ----------
+
+const leadingNumber = text => String(text ?? '').match(/^\s*(\d+)\b/)?.[1];
+
+// Property names come from the household's own data, never from code.
+export function propertyNames(data) {
+  const names = [...(data?.propertyCashPlans ?? []).map(p => p.name), ...(data?.properties ?? []).map(p => p.name)];
+  return [...new Set(names.filter(Boolean))];
+}
+
+export function budgetFor(category, data, groups = data?.ledger?.budgetGroups ?? {}) {
+  if (!category) return null;
+  if (groups[category]) return groups[category];
+  const exact = propertyNames(data).find(name => name.toLowerCase() === String(category).toLowerCase());
+  if (exact) return exact;
+  if (/business rental/i.test(category)) {
+    const number = leadingNumber(category);
+    const property = number && propertyNames(data).find(name => leadingNumber(name) === number);
+    return property ?? BUSINESS;
+  }
+  if (/^business$/i.test(category)) return BUSINESS;
+  return HOUSEHOLD;
+}
+
+export function budgets(data) {
+  return [HOUSEHOLD, BUSINESS, ...propertyNames(data)];
+}
+
+const isMove = row => row.kind === 'move' || row.move || TRANSFER.test(row.category ?? '');
+
+// One tag per transaction. Precedence: your own choice for that row, then your Rocket Money
+// rules in order, then a merchant rule, then the category Rocket Money already gave it.
+// Anything left needs your tag. Transfers are moves, never spending or income.
+export function tagFor(row, data, extra = {}) {
+  const ledger = { ...data?.ledger, ...extra };
+  if (isMove(row)) return { budget: null, category: row.category || 'Transfer', tag: null, source: 'move' };
+  const finish = (category, source, tag = null, budget = null) =>
+    ({ budget: budget ?? budgetFor(category, data, ledger.budgetGroups), category, tag, source });
+  const override = ledger.categoryOverrides?.[rowKey(row)];
+  if (override) return typeof override === 'string' ? finish(override, 'you') : finish(override.category, 'you', override.tag ?? null, override.budget);
+  const rule = (ledger.rocketRules ?? []).find(r => matchRule(r, row));
+  if (rule) return TRANSFER.test(rule.category) ? { budget: null, category: rule.category, tag: null, source: 'move' } : finish(rule.category, 'rule', rule.tag);
+  const key = merchantKey(row.description);
+  const merchant = key && ledger.merchantRules?.[key];
+  if (merchant) return typeof merchant === 'string' ? finish(merchant, 'merchant') : finish(merchant.category, 'merchant', null, merchant.budget);
+  // Rocket Money already filed it. A refund or one-time deposit still keeps its category here;
+  // the ledger reconciles it separately.
+  if (row.category) return finish(row.category, 'rocket money');
+  return { budget: null, category: null, tag: null, source: 'review' };
+}
+
+export function categoriesByBudget(data, rows = data?.ledger?.rows ?? []) {
+  const out = Object.fromEntries(budgets(data).map(b => [b, new Set()]));
+  const add = (budget, category) => { if (budget && category && out[budget]) out[budget].add(category); };
+  for (const r of rows) { const t = tagFor(r, data); add(t.budget, t.category); }
+  for (const r of data?.ledger?.rocketRules ?? []) if (r.category && !TRANSFER.test(r.category)) add(budgetFor(r.category, data), r.category);
+  for (const s of data?.spending ?? []) if (s.review !== 'excluded') add(HOUSEHOLD, s.name);
+  return Object.fromEntries(Object.entries(out).map(([b, set]) => [b, [...set].sort((x, y) => x.localeCompare(y))]));
+}
+
+// ---------- Transactions ----------
+
+export function taggedRows(data, rows = data?.ledger?.rows ?? []) {
+  return rows.map(row => ({ row, tag: tagFor(row, data) }))
+    .sort((a, b) => String(b.row.date).localeCompare(String(a.row.date)));
+}
+
+export function filterRows(list, { budget, category, view } = {}) {
+  return list.filter(({ tag }) => (!budget || tag.budget === budget) && (!category || tag.category === category) &&
+    (view !== 'review' || tag.source === 'review'));
+}
+
+// ---------- Spending (actuals from tagged transactions) ----------
+
+export function periodRange(period, today) {
+  const end = String(today).slice(0, 10);
+  const d = new Date(end + 'T00:00:00Z');
+  const iso = x => x.toISOString().slice(0, 10);
+  if (period === 'week') { const s = new Date(d); s.setUTCDate(d.getUTCDate() - ((d.getUTCDay() + 6) % 7)); return { from: iso(s), to: end }; }
+  if (period === 'quarter') return { from: iso(new Date(Date.UTC(d.getUTCFullYear(), Math.floor(d.getUTCMonth() / 3) * 3, 1))), to: end };
+  if (period === 'year') return { from: d.getUTCFullYear() + '-01-01', to: end };
+  return { from: end.slice(0, 8) + '01', to: end };
+}
+
+// Household spending by category. Refunds net against their category; transfers and business
+// lines are left out (business shows in Budget). Untagged spending stays visible as "Needs tag".
+export function spendingSummary(data, rows, { from, to }) {
+  const lines = new Map(), largest = [];
+  let total = 0, untagged = 0, transfers = 0, business = 0;
+  const inPeriod = taggedRows(data, rows).filter(({ row }) => row.date >= from && row.date <= to && row.kind !== 'balance');
+  // Money in only nets against a category that also has spending (a refund). Pay and other
+  // income never count as negative spending.
+  // Untagged money in never nets: it's probably pay, not a refund, until you tag it.
+  const spent = new Set(inPeriod.filter(({ row, tag }) => Number(row.value) > 0 && tag.source !== 'move' && tag.category).map(({ tag }) => tag.category));
+  for (const { row, tag } of inPeriod) {
+    const amount = Number(row.value);
+    if (tag.source === 'move') { transfers++; continue; }
+    if (tag.budget && tag.budget !== HOUSEHOLD) { business++; continue; }
+    if (amount < 0 && !spent.has(tag.category)) continue;
+    const name = tag.category ?? 'Needs tag';
+    if (!tag.category) untagged += amount;
+    lines.set(name, (lines.get(name) ?? 0) + amount);
+    total += amount;
+    if (amount > 0) largest.push({ description: row.description || 'Unnamed', amount, date: row.date });
+  }
+  const sorted = [...lines].filter(([, v]) => cents(v) > 0).sort((a, b) => b[1] - a[1])
+    .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : null }));
+  return { total, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
+}
+
+// ---------- Budget (the monthly plan, business first) ----------
+
+const sum = (list, key) => list.reduce((total, item) => total + (Number(item[key]) || 0), 0);
+
+// Business P&L from the forecast month: one mortgage line that already includes escrow, so
+// interest, taxes and insurance are never broken out or counted twice.
+export function businessPlan(position) {
+  if (!position) return null;
+  const rentals = position.rentals ?? [];
+  const rent = sum(rentals, 'rent') - sum(rentals, 'vacancy');
+  const distributions = Number(position.investmentCash) || 0;
+  const basement = Number.isFinite(position.basement) ? position.basement : 0;
+  const income = rent + distributions + basement;
+  const expenses = sum(rentals, 'expenses');
+  const mortgage = sum(rentals, 'principal') + sum(rentals, 'interest') + sum(rentals, 'escrow');
+  const fixed = sum(rentals, 'capex') + sum(rentals, 'reserve') + sum(rentals, 'tax');
+  const profit = income - expenses - mortgage - fixed;
+  return { income, rent, distributions, basement: Number.isFinite(position.basement) ? position.basement : null,
+    expenses, mortgage, fixed, profit, properties: rentals.map(r => r.name) };
+}
+
+// Household plan: Bills & utilities separate from spending budgets, the way Rocket Money keeps
+// them. The owner can choose which budgets count as bills (ledger.billBudgets).
+export function householdPlan(data, position) {
+  const chosen = data?.ledger?.billBudgets;
+  const isBill = name => Array.isArray(chosen) ? chosen.includes(name) : /bills?\b.*utilit|utilit/i.test(name);
+  const lines = (data?.spending ?? []).filter(s => s.review !== 'excluded' && Number.isFinite(s.amount));
+  const bills = lines.filter(s => isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
+  const spending = lines.filter(s => !isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
+  const listed = sum(bills, 'amount') + sum(spending, 'amount');
+  const total = Number.isFinite(position?.normalizedSpending) ? position.normalizedSpending : lines.length ? listed : null;
+  // The forecast total can include items that aren't budget lines (escrow, the home loan, growth).
+  const other = total == null ? 0 : total - listed;
+  return { bills, spending, billsTotal: sum(bills, 'amount'), spendingTotal: sum(spending, 'amount'), other: Math.abs(cents(other)) >= 100 ? other : 0, total };
+}
+
+// ---------- Accounts ----------
+
+export const accountPurpose = {
+  Personal: 'Paycheck hub · personal spending',
+  Expense: 'Credit card · utilities',
+  Travel: 'Travel fund',
+  'Financial Freedom': 'House payoff'
+};
+export const rentalPurpose = 'Rent in · mortgage + expenses out';

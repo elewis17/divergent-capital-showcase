@@ -23,7 +23,10 @@ const calendar = [
   ['2026-12-18','Broadcast crew',-45000],['2026-12-21','Card payment',-42000],
   ['2026-12-22','Brand deal',115000],['2026-12-28','Channel memberships',132000]
 ].map(([date,category,value])=>({date,category,amount:value*100}));
-export const sample={accounts,history,december,calendar,checking:45000000,floor:10000000,creator:'NovaByte'};
+// Fictional tagging rules for the demo, the way Rocket Money rules tag real transactions.
+const rules=[['Live channel subscriptions','Channel income'],['Ad revenue share','Channel income'],['Merchandise royalties','Channel income'],
+  ['Editing team','Production team'],['Community giveaway','Community events']];
+export const sample={accounts,history,december,calendar,rules,checking:45000000,floor:10000000,creator:'NovaByte'};
 const inputs=structuredClone(fictionalInputs);
 const costs=[['Studio utilities and insurance',12000],['Production team',45000],['Tour travel',14000],['Equipment',9000],['Channel marketing',11000],['Food and dining',6000],['Personal spending',10000],['Community events',13000]];
 inputs.spending=costs.map(([name,amount])=>({...inputs.spending[0],name,amount}));
