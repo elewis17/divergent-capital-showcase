@@ -723,3 +723,30 @@ main .walk .actions { display:flex; flex-wrap:wrap; gap:8px }
 main .walk a { min-height:44px; display:inline-flex; align-items:center }
 main input[type=date], main input[type=file], main select { min-width:0; max-width:100%; width:100%; box-sizing:border-box }
 main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
+
+/* Today (builder package 3.1): one page, ring, net worth, one Needs Attention card, quiet links */
+.today-grid{display:grid;gap:var(--dc-space-4);grid-template-columns:minmax(0,1fr)}
+.today-grid>*{grid-area:auto}
+.today-card{background:var(--dc-surface);border:var(--line);border-radius:16px;padding:var(--dc-space-5);min-width:0}
+.coverage-card{text-align:center;background:none;border:0;padding:var(--dc-space-2) 0}
+.coverage-card .copy{max-width:34ch;margin:var(--dc-space-3) auto var(--dc-space-2);color:var(--dc-muted);line-height:1.45}
+.coverage-card .flow-link{display:inline-flex;min-height:44px;align-items:center;color:var(--dc-accent);font-weight:600;border:0;background:none;padding:0;box-shadow:none}
+.ring{width:190px;height:190px;display:block;margin:auto}
+.ring-track{fill:none;stroke:var(--soft);stroke-width:12}
+.ring-fill path{fill:none;stroke-width:12}
+.ring text,.ring circle:not(.ring-track){stroke:none}
+.ring-value{fill:var(--dc-text);font:650 36px var(--dc-font-ui);letter-spacing:-.03em}
+.ring-label{fill:var(--dc-muted);font:450 12px var(--dc-font-ui)}
+.attention .eyebrow{font:500 .74rem var(--mono);text-transform:uppercase;letter-spacing:.12em;color:var(--dc-gold);margin:0 0 var(--dc-space-1)}
+.attention .linkrow{padding-block:var(--dc-space-3)}
+.attention .linkrow:last-of-type{border-bottom:0}
+.attention .more summary{min-height:44px;display:flex;align-items:center;color:var(--dc-accent);font-weight:600;cursor:pointer}
+.frame .guide-links.quiet-links{display:flex;flex-wrap:wrap;justify-content:center;gap:0;margin:var(--dc-space-5) 0}
+.frame .guide-links.quiet-links a{gap:0;min-width:0;border:0;border-radius:0;background:none;padding:0;font-weight:450;min-height:44px;display:inline-flex;align-items:center;color:var(--dc-muted);font-size:.84rem;white-space:nowrap}
+.frame .guide-links.quiet-links a+a:before{content:"·";padding:0 .4em;color:var(--dc-muted)}
+.frame .guide-links.quiet-links .btn{color:var(--dc-accent);font-weight:600}
+@media(min-width:1000px){
+  .today-grid{grid-template-columns:repeat(3,minmax(0,1fr));align-items:start}
+  .coverage-card{background:var(--dc-surface);border:var(--line);padding:var(--dc-space-5)}
+  .frame .guide-links.quiet-links{justify-content:flex-start}
+}

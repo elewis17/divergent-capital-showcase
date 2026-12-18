@@ -55,57 +55,6 @@ function trend(history) {
     '<figcaption class="flex axis"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></figcaption></figure>';
 }
 
-function sampleToday(sample, href, data, baseline, url) {
-  const { low, gap, entries } = compareTransfer(sample);
-  const [asOf, wealth, income, market, valuation] = sample.history.at(-1);
-  return '<div class="spread"><aside id="decision"><a class="brief' + (gap ? '' : ' neutral-brief') + '" href="' + href('plan') +
-    '"><span class="label">' + icon('clock') + 'Fictional example · Savings transfer' + icon('go') + '</span>' +
-    (gap ? '<span class="lead">A ' + moneyCents(gap) + ' gap before payday</span><span class="copy">The projected low on ' +
-    formatScheduleDay(low.date) + ' is <strong>' + moneyCents(low.balance) + '</strong>, below the sample ' + moneyCents(sample.floor ?? 300000) + ' floor.</span>' :
-    '<span class="lead">Sample checking stays above the floor</span>') +
-    '<span class="desktop">' + entries.slice(0, 5).map(e => '<span class="calendar"><span>' + attr(e.category) + '</span><small>' +
-    formatScheduleDay(e.date) + '</small><span class="number">' + signed(e.amount) + '</span></span>').join('') + '</span></a></aside>' +
-    '<section id="position" class="wealth"><div class="flex"><strong>Net worth</strong><small>Year to date</small></div>' +
-    '<div class="sum">' + moneyCents(wealth) + '</div><div class="change"><span class="gain">' + icon('arrow') +
-    signed(wealth - sample.history[0][1]) + '</span><small>Estimate · Dec 13</small></div>' +
-    trend(sample.history) + '<p class="drivers">You earned <b>' + moneyCents(income) +
-    '</b> more than you spent. Asset values gained <b>' + moneyCents(market + valuation) + '</b>.</p>' +
-    '<div class="readings">' +
-    capitalRow(data,baseline,url) + '</div></section>' +
-    '<div id="follow">' + row('Review inbox','3 sample transactions to review','',href('money')) +
-    (sample.creator ? '<p class="foot">Channel subscriptions, sponsorships and merchandise fund the studio. Channel resale value is excluded.</p></div></div>' :
-    '<p class="foot">The original February charge has an invalid posting date. The sample wealth estimate includes it in February.</p></div></div>');
-}
-
-function capitalRow(data, baseline, url) {
-  const split = cashSplit(data);
-  const row0 = data.flow?datedPosition(data,baseline):baseline.current;
-  const detail = data.flow&&data.flow.asset==null?'Emergency reserve · Unrecorded · household only':row0 && split.liquid != null ? 'Opening estimate · ' + formatMoney(split.gross) +
-    ' cash less ' + formatMoney(split.held) + ' earmarked and ' + formatMoney(row0.reservedCash) +
-    ' reserved · before upcoming bills' : 'Verify opening cash and forecast inputs';
-  return row('Cash left after reserves', detail, formatMoney(split.liquid == null ? null : row0?.availableCash), url('/inputs#cash'));
-}
-
-function coverageBrief(data,baseline,url) {
-  const r=datedPosition(data,baseline);
-  const period=r ? formatMonth(monthLabel(data.asOf,r.month)) : 'Month unknown';
-  const note=!r || r.coverage==null ? 'Check spending and rental inputs.' :
-    (baseline.provisional || data.rentalStart ? 'Provisional · Based on forecast inputs and rental estimates. ' : 'Forecast · ') +
-    'At 100%, income from rentals and investments covers the full monthly spending plan without paychecks.';
-  return '<section class="coverage-brief"><a href="'+url('/money-flow')+'"><span>Spending coverage · '+escape(period)+'</span><strong>'+
-    escape(formatPercent(r?.coverage,{missing:'Unknown'}))+'</strong><span>'+escape(note)+'</span><b>See Money Flow ›</b></a></section>';
-}
-
-function savedToday(records, baseline, url, data) {
-  const totals = records?.sections && masterDataTotals(records);
-  return '<div class="spread"><aside id="decision">' + cashBrief(data, baseline, url) + monitor(data,baseline,url) + '</aside>' +
-    '<section id="position" class="wealth"><div class="flex"><strong>Estimated position</strong><small>Master Data</small></div><div class="sum">' +
-    formatMoney(totals?.estimatedNetWorth) + '</div><p class="extra">Saved assets and property equity. Change over time is pending a reconciled balance history.</p>' +
-    '<div class="readings">' +
-    capitalRow(data,baseline,url) + '</div></section>' +
-    '<div id="follow">' + row('Master Data','Review your saved values','',url('/master-data')) + '</div></div>';
-}
-
 function moneyView(records, sample, url, banking) {
   const accounts = sample ? sample.accounts : records?.sections?.find(section => section.id === 'position')?.rows ?? [];
   return '<div class="columns"><section class="rail"><h2>Account balances</h2><p class="copy">' + (sample ? 'Fictional closing balances' : 'Recorded in Master Data') + '</p><div class="shortcuts">' +
@@ -216,31 +165,119 @@ function planView(data, forecastResult, sample, url) {
     forecast + '</section><section class="book"><h2>Coming up</h2><p class="copy">Fictional scheduled movements · ' + cardDueNote + '</p><dl data-calendar></dl></section></div>' + monthlyCalendar(data, baseline, url);
 }
 
-function monitor(data,baseline,url){
-  if(!data.flow) return '';
-  const flow=data.flow,current=datedPosition(data,baseline);
-  const old=data.ledger?.history?.at(-1);
-  const oracle=fundingEstimate(data,baseline);
-  const alerts=[];
-  const add=(label,detail,amount,path)=>alerts.push(row(label,detail,amount,url(path)));
-  if(current){
-    if(flow.asset!=null && current.reserveGap>0)
-      add('Emergency reserve gap','Amount still needed to reach the six-month target',formatMoney(current.reserveGap),'/inputs#reserves');
-    for(const p of current.rentals){
-      if(p.cash<0) add(p.name,'Net rent below costs',formatMoney(p.cash),'/money-flow');
-    }
-    for(const t of sweepTransfers(data,baseline)){
-      if(t.status==='due') add('Transfer due · '+t.name,'Move to Financial Freedom · '+t.quarter+' quarter close · the app doesn\'t move money',formatMoney(t.amount),'/decisions/payoff');
-      else if(t.status==='done') add('Transfer recorded · '+t.name,'Matched transfer to Financial Freedom · '+t.date,formatMoney(t.amount),'/decisions/payoff');
-      else add('Next planned transfer · '+t.name,'Projected for the '+monthLabel(data.asOf,t.month)+' quarter close',formatMoney(t.amount),'/decisions/payoff');
-    }
-    if(old?.spending!=null && old.spending!==current.normalizedSpending) add('Spending plan changed','Monthly spending compared with the last review',formatMoney(current.normalizedSpending-old.spending),'/inputs#ledger');
+// Today (wireframe 3.1): coverage ring, net worth, one Needs Attention card, quiet links.
+// Every figure comes from the household data (fictional in UAT); unknown stays unknown.
+const ringStops = [[0, [224, 122, 107]], [.5, [224, 168, 62]], [.75, [201, 209, 61]], [1, [61, 220, 151]]];
+function ringColor(t) {
+  const k = ringStops.findIndex(([at]) => at >= t);
+  if (k <= 0) return 'rgb(' + ringStops[0][1] + ')';
+  const [a, from] = ringStops[k - 1], [b, to] = ringStops[k];
+  const f = (t - a) / (b - a);
+  return 'rgb(' + from.map((c, n) => Math.round(c + (to[n] - c) * f)).join(',') + ')';
+}
+// Drawn as 1% arc pieces so the colour follows the ring clockwise (red low, green at 100%).
+// No inline styles: the Pages CSP blocks them.
+export function coverageRing(coverage) {
+  const known = Number.isFinite(coverage);
+  const filled = known ? Math.max(0, Math.min(1, coverage)) : 0;
+  const r = 78, point = t => [90 + r * Math.sin(2 * Math.PI * t), 90 - r * Math.cos(2 * Math.PI * t)].map(v => v.toFixed(2));
+  let arcs = '';
+  const pieces = Math.round(filled * 100);
+  for (let n = 0; n < pieces; n++) {
+    const [x1, y1] = point(n / 100), [x2, y2] = point(Math.min(filled, (n + 1.4) / 100));
+    arcs += '<path d="M' + x1 + ' ' + y1 + 'A' + r + ' ' + r + ' 0 0 1 ' + x2 + ' ' + y2 + '" stroke="' + ringColor((n + .5) / 100) + '"/>';
   }
-  if(flow.paired.pending.length) add('Reconcile activity','One-time or unmatched rows',String(flow.paired.pending.length),'/inputs#ledger');
-  for(const [key,label,value] of [['crossing','Funding estimate',oracle?.crossing],['fi','Durable independence',baseline.durable]]){
-    if(old?.[key]&&old[key]!==monthLabel(data.asOf,value)) add(label,'Previous ledger close · '+escape(old[key]),monthLabel(data.asOf,value),'/forecast');
+  if (pieces) {
+    const [x, y] = point(Math.max(0, filled - .001));
+    arcs = '<circle cx="90" cy="10" r="6" fill="' + ringColor(0) + '"/>' + arcs + '<circle cx="' + x + '" cy="' + y + '" r="6" fill="' + ringColor(filled) + '"/>';
   }
-  return '<section class="book"><h2>Alfred review</h2>'+alerts.join('')+row('Account ledger','Review balances and transfers','',''+url('/inputs#ledger'))+'</section>';
+  return '<svg class="ring" viewBox="0 0 180 180" role="img" aria-label="Spending coverage ' + escape(known ? formatPercent(coverage) : 'unknown') + '">' +
+    '<circle class="ring-track" cx="90" cy="90" r="78"/><g class="ring-fill">' + arcs + '</g>' +
+    '<text class="ring-value" x="90" y="92" text-anchor="middle">' + escape(known ? formatPercent(coverage) : 'Unknown') + '</text>' +
+    '<text class="ring-label" x="90" y="116" text-anchor="middle">spending coverage</text></svg>';
+}
+
+function coverageCard(data, baseline, url) {
+  const r = datedPosition(data, baseline);
+  const known = Number.isFinite(r?.coverage);
+  const month = r ? ' (' + formatMonth(monthLabel(data.asOf, r.month)) + ')' : '';
+  const sentence = known ? 'Rentals and investments cover ' + formatPercent(r.coverage) + ' of monthly spending without paychecks' + month + '.' +
+    (baseline.provisional || data.rentalStart ? ' Provisional.' : '') : 'Coverage is unknown. Check spending and rental inputs.';
+  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(r?.coverage) +
+    '<p class="copy">' + escape(sentence) + '</p><a class="flow-link" href="' + url('/money-flow') + '">See Money Flow →</a></section>';
+}
+
+function netWorthCard(records, sample) {
+  if (sample) {
+    const wealth = sample.history.at(-1)[1];
+    return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Year to date</small></div>' +
+      '<div class="sum">' + moneyCents(wealth) + '</div><div class="change"><span class="gain">' + icon('arrow') +
+      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample</small></div>' + trend(sample.history) + '</section>';
+  }
+  const total = records?.sections ? masterDataTotals(records).estimatedNetWorth : null;
+  return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Estimate · Master Data</small></div>' +
+    '<div class="sum">' + (total == null ? 'Unknown' : formatMoney(total)) + '</div>' +
+    '<p class="extra">Saved assets and property equity. The year-to-date chart is pending a reconciled balance history.</p></section>';
+}
+
+function cashLeft(data, baseline) {
+  const split = cashSplit(data);
+  const position = data.flow ? datedPosition(data, baseline) : baseline.current;
+  return split.liquid == null || position?.availableCash == null ? 'Pending' : formatMoney(position.availableCash);
+}
+
+// Candidate rows in priority order. The card shows two plus "Cash left after reserves"
+// (three rows at most); anything else sits behind "more", never dropped.
+function attentionItems(data, baseline, sample, url, now) {
+  const items = [];
+  const add = (label, detail, value, path) => items.push([label, detail, value, path]);
+  if (sample) {
+    const { low, gap } = compareTransfer(sample);
+    if (gap) add('A ' + moneyCents(gap) + ' gap before payday', 'Projected low ' + formatScheduleDay(low.date) + ', below the sample floor', 'Review', '/calendar');
+    const review = sample.december.filter(entry => entry.review).length;
+    if (review) add(review + (review === 1 ? ' transaction' : ' transactions') + ' to review', 'Fictional sample activity', 'Review', '/?tab=money');
+    return items;
+  }
+  const flow = data.flow, current = flow ? datedPosition(data, baseline) : null;
+  if (flow && flow.asset == null) add('Emergency reserve unrecorded', 'Record the balance so the gap can be worked out', 'Fix', '/inputs#reserves');
+  else {
+    const { low, complete } = monthlyWindow(data, baseline, now);
+    if (low) add('Projected reserve gap · ' + formatMonth(monthLabel(data.asOf, low.month)), 'Below the household reserve at month-end',
+      formatMoney((Math.round(low.reservedCash * 100) - Math.round(low.cash * 100)) / 100), '/calendar');
+    else if (current?.reserveGap > 0) add('Emergency reserve gap', 'Still needed to reach the six-month target', formatMoney(current.reserveGap), '/inputs#reserves');
+    else if (!complete && !flow) add('Cash forecast pending', 'Review the forecast dates, cash balance and reserve inputs', 'Review', '/inputs#assumptions');
+  }
+  if (!flow) return items;
+  const transfers = sweepTransfers(data, baseline);
+  const due = transfers.filter(t => t.status === 'due');
+  if (due.length) add(due.length === 1 ? 'Transfer due · ' + due[0].name : due.length + ' transfers due', 'Move to Financial Freedom · the app doesn\'t move money', 'Review', '/decisions/payoff');
+  for (const p of current?.rentals ?? []) if (p.cash < 0) add(p.name, 'Net rent below costs', formatMoney(p.cash), '/money-flow');
+  if (flow.paired.pending.length) add('Reconcile activity', 'One-time or unmatched rows', String(flow.paired.pending.length), '/inputs#ledger');
+  const old = data.ledger?.history?.at(-1);
+  const oracle = fundingEstimate(data, baseline);
+  for (const [key, label, value] of [['crossing', 'Funding estimate moved', oracle?.crossing], ['fi', 'Durable independence moved', baseline.durable]])
+    if (old?.[key] && old[key] !== monthLabel(data.asOf, value)) add(label, 'Was ' + old[key] + ' at the last ledger close', monthLabel(data.asOf, value) ?? 'Unknown', '/forecast');
+  if (current && old?.spending != null && old.spending !== current.normalizedSpending)
+    add('Spending plan changed', 'Compared with the last review', formatMoney(current.normalizedSpending - old.spending), '/inputs#ledger');
+  const planned = transfers.filter(t => t.status !== 'due' && t.status !== 'done');
+  if (planned.length) add(planned.length + (planned.length === 1 ? ' planned transfer' : ' planned transfers') + ' this quarter', 'Quarterly sweeps to Financial Freedom', 'Review', '/decisions/payoff');
+  return items;
+}
+
+export function needsAttention(data, baseline, sample, url, now) {
+  const items = attentionItems(data, baseline, sample, url, now);
+  const shown = items.slice(0, 2), more = items.slice(2);
+  const line = ([label, detail, value, path]) => row(label, detail, value, url(path));
+  return '<section class="today-card attention" id="needs-attention"><h2 class="eyebrow">Needs attention</h2>' +
+    (items.length ? '' : '<p class="copy">Nothing needs your attention right now.</p>') + shown.map(line).join('') +
+    row('Cash left after reserves', 'Before upcoming bills', cashLeft(data, baseline), url('/inputs#cash')) +
+    (more.length ? '<details class="more"><summary>' + more.length + ' more</summary>' + more.map(line).join('') + '</details>' : '') + '</section>';
+}
+
+function todayView({ data, baseline, records, sample, url }) {
+  const quiet = [['Account ledger', '/inputs#ledger'], ['Master Data', '/master-data'], ['Cockpit', '/cockpit'], ['Walkthrough', '/?guide=1']];
+  return '<div class="today-grid">' + coverageCard(data, baseline, url) + netWorthCard(records, sample) + needsAttention(data, baseline, sample, url) + '</div>' +
+    '<div class="guide-links quiet-links" role="navigation" aria-label="More">' + quiet.map(([label, path]) => '<a href="' + url(path) + '">' + label + '</a>').join('') + '</div>';
 }
 
 // Money and Plan screens that the builder package adds. Each phase replaces its
@@ -264,16 +301,14 @@ export function alfredReview({ base, tab, screen, stub, data, sample, signedIn }
   const forecastResult = active === 'plan'
     ? evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}))
     : active === 'today' ? evaluate(data) : null;
-  const view = active === 'today' ? sample ? sampleToday(sample, href, data, forecastResult.baseline, url) : savedToday(records, forecastResult.baseline, url, data) :
+  const view = active === 'today' ? todayView({ data, baseline: forecastResult.baseline, records: sample ? null : records, sample, url }) :
     active === 'money' ? moneyView(sample ? null : records, sample, url, signedIn && stub.bank && data.flow) : planView(data, forecastResult, sample, url);
   const name = tabs[active][0];
   const stamp = sample ? 'Example · Dec 13, 2026' : [records?.effectiveDate && 'Records · ' + records.effectiveDate,
     data.snapshotAsOf && 'Rentals · ' + data.snapshotAsOf.slice(0,10)].filter(Boolean).join(' · ');
   const content = '<div class="mast"><h1>' +
     name + '</h1>' + (stamp ? '<span class="date">' + escape(stamp) + '</span>' : '') + '<span id="mode">' +
-    (sample ? 'Fictional UAT' : 'Your household') + '</span></div>' + (active==='today'?coverageBrief(data,forecastResult.baseline,url):'') + view +
-    (active==='today' ? '<div class="guide-links">'+row('Cockpit','Coverage and long-term outlook','',url('/cockpit'))+
-      row('Guided walkthrough','Six steps through your plan','',url('/?guide=1'))+'</div>' : '');
+    (sample ? 'Fictional UAT' : 'Your household') + '</span></div>' + view;
   return alfredShell({base,active,sub:active==='today'?null:active==='money'?'accounts':'plan',signedIn,sample,content});
 }
 
