@@ -714,8 +714,9 @@ function coverageChart(rows, dates, data = {}) {
   // Audit item 6: label both axes, and say when a claimed date falls outside the chart.
   const ticks = [0, 0.5, 1, max > 1.5 ? Math.floor(max * 2) / 2 : null].filter(t => t != null && t >= min && t <= max && t !== 1)
     .map(t => `<text class="chart-label tick" x="2" y="${(y(t) + 4).toFixed(2)}">${Math.round(t * 100)}%</text>`).join('');
-  const picks = rows.length ? [rows[0], rows[Math.floor((rows.length - 1) / 2)], rows.at(-1)] : [];
-  const xLabels = data.asOf ? picks.map((row, i) => `<text class="chart-label x-label" x="${x(row.month).toFixed(2)}" y="186" text-anchor="${['start', 'middle', 'end'][i]}">${e(shortMonth(monthLabel(data.asOf, row.month)))}</text>`).join('') : '';
+  // A label every 12 months (Muse finding 7 on task #250), plus the last month.
+  const picks = rows.filter((row, i) => i % 12 === 0 || i === rows.length - 1).filter((row, i, all) => i === all.length - 1 || all.length < 2 || rows.indexOf(all.at(-1)) - rows.indexOf(row) >= 6);
+  const xLabels = data.asOf ? picks.map((row, i) => `<text class="chart-label x-label" x="${x(row.month).toFixed(2)}" y="186" text-anchor="${i === 0 ? 'start' : i === picks.length - 1 ? 'end' : 'middle'}">${e(shortMonth(monthLabel(data.asOf, row.month)))}</text>`).join('') : '';
   const last = rows.at(-1)?.month;
   const beyond = [['First 100% crossing', dates?.first], ['Durable independence', dates?.durable]].filter(([, m]) => m != null && last != null && m > last)
     .map(([name, m]) => `<p class="muted chart-beyond">${e(name)} · ${e(date(data.asOf, m))} · beyond this chart · ${e(EXTRAPOLATED)}</p>`).join('');

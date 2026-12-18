@@ -43,7 +43,7 @@ export function payoffCard(data, baseline, url) {
 export function sweepsCard(data, baseline) {
   const plans = sweepPlan(data, baseline);
   const rows = plans.map(p => line(p.name + ' · excess above 6-month floor', p.safe > 0 && p.month != null ? 'Next ' + formatMoney(p.safe) : p.floor == null ? 'Floor unknown · reconcile property checking' : 'Nothing above the floor yet', 'Quarterly'));
-  rows.push(line('Basement rent', data.flow && data.flow.basement == null ? 'Not recorded yet' : 'No reserve floor', 'Direct to Financial Freedom'));
+  rows.push(line('Basement rent', 'Straight to Financial Freedom' + (data.flow && data.flow.basement == null ? ' · not recorded yet' : ''), 'No floor'));
   return card('Sweeps', rows.join(''));
 }
 

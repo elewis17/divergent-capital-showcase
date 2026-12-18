@@ -83,8 +83,17 @@ export function accountsScreen({ data, sample, records, url, banking }) {
     const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: accountPurpose.Expense };
     // Same checking figure Safe to spend starts from.
     const checking = sample.checking / 100;
+    // Same breakdown as signed in, from the fictional accounts (Muse finding 2 on task #250).
+    const of = id => sample.accounts.filter(a => a[0] === id).reduce((n, a) => n + a[2], 0);
+    const rental = of('rental'), savings = of('savings'), owed = -of('card');
+    const reconcile = card('How the totals add up', [
+      line('Household checking', 'Same as the total above', money(checking)), line('+ Rental checking', 'Each keeps its six-month floor', money(rental)),
+      line('= Checking', 'Including rental checking', money(checking + rental), null, true), line('+ Savings', 'Payoff fund', money(savings)),
+      line('= All cash', '', money(checking + rental + savings), null, true),
+      line('Card balance', 'Owed, not cash · subtracted in net worth', owed > 0 ? '−' + money(owed) : money(0) + ' · verified none')].join('') +
+      '<p class="copy">Fictional balances. ' + escape(BASEMENT_RULE) + '</p>');
     return card('Checking · excluding savings', '<div class="m-big">' + money(checking) + '</div><p class="copy">Fictional balances · not connected to a bank</p>') +
-      card('Accounts', sample.accounts.map(([id, name, value]) => line(name, label[id] ?? '', money(value))).join('')) +
+      card('Accounts', sample.accounts.map(([id, name, value]) => line(name, label[id] ?? '', money(value))).join('')) + reconcile +
       add;
   }
   if (!data.flow) {
@@ -121,9 +130,17 @@ export function accountsScreen({ data, sample, records, url, banking }) {
 
 // ---------- 3.3 Transactions ----------
 
+// Household money out, split into bills and spending the same way Budget splits its lines.
+const billLike = (name, data) => Array.isArray(data?.ledger?.billBudgets) ? data.ledger.billBudgets.includes(name) : /bills?\b|utilit/i.test(name ?? '');
+function inGroup({ row, tag }, group, data) {
+  if (tag.source === 'move' || !(Number(row.value) > 0)) return false;
+  return group === 'out' || (group === 'bills') === billLike(tag.category, data);
+}
+
 export function transactionsScreen({ data, url, params, signedIn }) {
   const view = ['recent', 'rules'].includes(params?.get('view')) ? params.get('view') : 'review';
   const budget = params?.get('budget') || null, category = params?.get('category') || null;
+  const group = ['bills', 'spending', 'out'].includes(params?.get('group')) ? params.get('group') : null;
   const all = taggedRows(data);
   const review = all.filter(item => item.tag.source === 'review');
   const tabs = [['review', 'Need you · ' + review.length], ['recent', 'Recent'], ['rules', 'Rules']];
@@ -136,11 +153,15 @@ export function transactionsScreen({ data, url, params, signedIn }) {
   const editable = signedIn || data.ledger?.sample;
   if (budget || category) {
     const list = budget === '*transfer' ? all.filter(i => i.tag.source === 'move') :
-      filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD));
-    const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' : [budget, category].filter(Boolean).join(' · ');
+      filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD))
+        .filter(i => !group || inGroup(i, group, data));
+    const lineName = params.get('line');
+    const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' :
+      [budget, category ?? (group ? lineName ?? { bills: 'Bills & utilities', spending: 'Spending', out: 'Money out' }[group] : null)].filter(Boolean).join(' · ');
     const [sourceName, sourcePath] = SOURCES[params.get('from')] ?? [];
-    const lineName = params.get('line'), planned = params.get('planned');
-    const actual = list.reduce((n, i) => n + Math.abs(Number(i.row.value) || 0), 0);
+    const planned = params.get('planned');
+    // Signed the same way as the rows and the planned amount: money out is negative.
+    const actual = list.reduce((n, i) => n - (Number(i.row.value) || 0), 0);
     const context = '<div class="m-chips m-filter" role="group" aria-label="Filter"><span aria-current="true">Filter · ' + escape(title) + '</span>' +
       '<a href="' + url('/transactions?view=recent') + '" aria-label="Clear filter">Clear ✕</a></div>' +
       (sourceName ? '<a class="quiet-link m-back" href="' + url(sourcePath) + '">← Back to ' + escape(sourceName) + '</a>' : '') +
@@ -204,7 +225,17 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
   const position = datedPosition(data, baseline) ?? baseline.current;
   const business = businessPlan(position);
   const home = householdPlan(data, position);
-  const drill = (budget, category) => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category, from: 'budget' }).filter(([, v]) => v)).toString());
+  // A category list keeps a drill-down to exactly the budget lines it came from (Muse finding 1 on task #250).
+  // Transaction tags use Rocket Money categories, not budget line names, so household lines filter
+  // by money out (and bills vs spending) instead of by name (Muse finding 1 on task #250).
+  const drill = (budget, category, group) => {
+    const q = new URLSearchParams();
+    if (budget) q.set('budget', budget);
+    if (category) q.set('category', category);
+    if (group) q.set('group', group);
+    q.set('from', 'budget');
+    return url('/transactions?' + q.toString());
+  };
   const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
   const businessCard = business ? card('Business · P&L', [
     line('Income', ['Rent', business.distributions ? 'distributions' : null, business.basement != null ? 'basement' : null].filter(Boolean).join(' + '), plan(business.income), drill('*business')),
@@ -215,11 +246,11 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     card('Business · P&L', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
   const nested = home.spending.map(s => line('· ' + s.name, '', out(s.amount), drill(HOUSEHOLD, s.name))).join('');
   const householdCard = card('Household', [
-    line('Bills & utilities', home.bills.map(b => b.name).join(' · ') || 'No bill budgets chosen', out(home.billsTotal), drill(HOUSEHOLD, home.bills.length === 1 ? home.bills[0].name : null)),
-    line('Spending', home.spending.map(s => s.name).slice(0, 4).join(' · ') + (home.spending.length > 4 ? ' · …' : ''), out(home.spendingTotal), drill(HOUSEHOLD)),
+    line('Bills & utilities', home.bills.map(b => b.name).join(' · ') || 'No bill budgets chosen', out(home.billsTotal), drill(HOUSEHOLD, null, 'bills')),
+    line('Spending', home.spending.map(s => s.name).slice(0, 4).join(' · ') + (home.spending.length > 4 ? ' · …' : ''), out(home.spendingTotal), drill(HOUSEHOLD, null, 'spending')),
     '<details class="m-nest"><summary>Spending budgets</summary>' + nested + '</details>',
     home.other ? line('Other planned costs', 'In the forecast but not a budget line (for example escrow or the home loan)', out(home.other)) : '',
-    line('Household total', '', out(home.total), drill(HOUSEHOLD), true)].join(''));
+    line('Household total', '', out(home.total), drill(HOUSEHOLD, null, 'out'), true)].join(''));
   const flow = business && home.total != null ? business.profit - home.total : null;
   const share = business && home.total > 0 ? business.profit / home.total : null;
   const sentence = flow == null ? 'Unknown until both business profit and household spending are known.' :
@@ -443,7 +474,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
       line('Household surplus', '', signedMoney(s.surplus))].join('')) +
     card('Transfers · not income or spending', s.transfers.map(t => line(t.label, t.key === 'sweeps' ? (s.sweepMonth ? 'Sweep month · rental cash above the six-month floor' : 'Quarterly · none this month') : t.nets && t.value == null ? 'Not recorded yet' : '', transfer(t), drillTo(url, '*transfer'))).join('')) +
     card('By cash pool', s.pools.map(p => line(p.label, p.sub, signedMoney(p.value))).join('') +
-      '<p class="copy">Transfers move money between pools, so they change the pools but not the total.</p>') +
+      '<p class="copy">Transfers move money between pools, so they change the pools but not the total. Household checking differs from Budget\'s household surplus because it adds distributions and takes out the transfers to Financial Freedom, travel and investments.</p>') +
     card('Net change in cash', '<div class="m-big' + (s.netChange < 0 ? ' neg' : '') + '">' + (s.netChange == null ? 'Unknown' : signedMoney(s.netChange)) + '</div>' +
       '<p class="copy">Operating cash, less money moved to investments. Internal transfers don\'t change it.' + escape(note) +
       (s.netChange != null && s.poolTotal == null ? ' Some pools are unknown until every transfer is known.' : '') + '</p>');

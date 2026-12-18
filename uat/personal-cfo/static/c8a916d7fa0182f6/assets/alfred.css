@@ -826,4 +826,10 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 .cal-events ul { list-style: none; margin: 2px 0 6px; padding-left: 12px; }
 .cal-events li { margin: 2px 0; }
 /* Audit item 6: chart axis labels */
+.coverage-chart .chart-label { font-weight: 400; paint-order: stroke; stroke: var(--dc-bg, #fff); stroke-width: 3px; stroke-linejoin: round; }
 .coverage-chart .tick, .coverage-chart .x-label { font-size: 10px; }
+/* Muse findings on task #250: filter chip as a pill, and drill-downs use the full width on desktop */
+.m-chips span{display:inline-flex;align-items:center;min-height:44px;padding:0 var(--dc-space-4);border:var(--line);border-radius:999px;font-size:.86rem}
+.m-chips a{display:inline-flex;align-items:center}
+.m-filter{align-items:center}
+@media(min-width:900px){.money:has(>.m-filter){grid-template-columns:minmax(0,1fr)}}

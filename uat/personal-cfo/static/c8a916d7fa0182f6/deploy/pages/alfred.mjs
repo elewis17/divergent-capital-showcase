@@ -170,7 +170,7 @@ function netWorthCard(records, sample) {
     const wealth = sample.history.at(-1)[1];
     return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Year to date</small></div>' +
       '<div class="sum">' + moneyCents(wealth) + '</div><div class="change"><span class="gain">' + icon('arrow') +
-      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample</small></div>' + trend(sample.history) + '</section>';
+      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample · card balance subtracted</small></div>' + trend(sample.history) + '</section>';
   }
   const total = records?.sections ? masterDataTotals(records).estimatedNetWorth : null;
   // Card balances aren't in Master Data, so a known total is still partial (audit item 4).
