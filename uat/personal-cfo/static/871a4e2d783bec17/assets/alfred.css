@@ -392,6 +392,11 @@ nav .ask {color:var(--dc-text);position:relative;flex:1.18}
 .subnav a {flex:none;min-height:44px;display:inline-flex;align-items:center;padding:0 var(--dc-space-4);border:var(--line);border-radius:999px;font-size:.86rem;font-weight:550;color:var(--dc-text);white-space:nowrap;text-decoration:none}
 .subnav [aria-current] {background:var(--dc-accent);border-color:var(--dc-accent);color:var(--dc-bg);font-weight:700}
 @media(min-width:600px) and (max-width:999px){.subnav {max-width:660px}}
+.subnav.inline {display:none}
+@media(min-width:1000px){
+  .subnav-bar {display:none}
+  .subnav.inline {display:flex;flex-wrap:wrap;overflow:visible;padding:0;margin:0 0 var(--dc-space-5);max-width:none}
+}
 .mast {display:flex;align-items:center;gap:var(--dc-space-3);padding-block:var(--dc-space-4) var(--dc-space-3);flex-wrap:wrap}
 h1,h2,h3,.lead {font-family:var(--display);font-weight:480;line-height:1.13;letter-spacing:-.035em;text-wrap:pretty}
 h1 {font-size:2.35rem;padding-top:5px}

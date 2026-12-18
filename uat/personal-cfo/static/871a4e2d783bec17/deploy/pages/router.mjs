@@ -239,6 +239,9 @@ rebaseLinks(document.body);
 bindJsonForms(document, { sendJson, home: base });
 bindPayoffControls(document);
 if (!gate && !params.has('review') && ['/master-data', '/inputs'].includes(route)) mountReview();
+// Panels mounted above (review, ledger) also go right under the title; keep the sub-nav first.
+const inlineNav = main.querySelector('.subnav.inline');
+if (inlineNav) main.querySelector('.screen-head')?.after(inlineNav);
 if (!gate && ['/master-data','/confidence','/inputs'].includes(route)) {
   const bar=document.createElement('div');
   bar.className='section-index';
@@ -255,7 +258,7 @@ if (!gate && ['/master-data','/confidence','/inputs'].includes(route)) {
     link.textContent=title.textContent.trim().split(/ · |\n/)[0].slice(0,40);
     bar.append(link);
   }
-  if(bar.childElementCount) main.querySelector('.screen-head')?.after(bar);
+  if(bar.childElementCount) (main.querySelector('.subnav.inline') ?? main.querySelector('.screen-head'))?.after(bar);
 }
 if (url.hash) {
   const target = document.getElementById(url.hash.slice(1));

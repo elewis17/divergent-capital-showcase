@@ -380,6 +380,15 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
 }
 
 export function bindAlfred(document, { base, data, stub, sample }) {
+  // Desktop wireframes put the sub-navigation under the page title instead of under
+  // the toolbar. CSS shows one copy per width, so only one is ever in the page outline.
+  const pinned = document.querySelector('.subnav-bar .subnav');
+  const head = document.querySelector('main .mast, main .screen-head');
+  if (pinned && head && !document.querySelector('.subnav.inline')) {
+    const inline = pinned.cloneNode(true);
+    inline.classList.add('inline');
+    head.after(inline);
+  }
   const dialog = document.getElementById('ask-alfred');
   const ask = document.querySelector('[data-alfred-ask]');
   ask.onclick = () => {
