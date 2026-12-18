@@ -103,7 +103,7 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .coverage-lead .chip { vertical-align: middle; }
 .ring { display: block; width: 134px; max-width: 100%; height: auto; }
 .ring-track { stroke: var(--track); }
-.ring-value { stroke: var(--accent); stroke-linecap: round; opacity: 1; }
+.ring-arc { stroke: var(--accent); stroke-linecap: round; opacity: 1; }
 .ring-number { fill: var(--text); font-size: 29px; font-weight: 800; letter-spacing: -.04em; }
 .ring-label { fill: var(--muted); font-size: 8px; letter-spacing: .13em; }
 .hero-section dl > div { padding-block: 0; }

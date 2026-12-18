@@ -143,11 +143,12 @@ export function transactionsScreen({ data, url, params, signedIn }) {
   const group = ['bills', 'spending', 'out'].includes(params?.get('group')) ? params.get('group') : null;
   const all = taggedRows(data);
   const review = all.filter(item => item.tag.source === 'review');
-  const tabs = [['review', 'Need you · ' + review.length], ['recent', 'Recent'], ['rules', 'Rules']];
+  // Audit item 30: with nothing imported, "0 need you" would read as "all tagged".
+  const tabs = [['review', all.length ? 'Need you · ' + review.length : 'Need you · nothing imported'], ['recent', 'Recent'], ['rules', 'Rules']];
   const chips = '<div class="m-chips" role="navigation" aria-label="Transaction views">' + tabs.map(([key, label]) =>
     '<a href="' + url('/transactions?view=' + key) + '"' + (key === view && !budget && !category ? ' aria-current="page"' : '') + '>' + escape(label) + '</a>').join('') + '</div>';
   const filtered = budget || category;
-  if (!all.length && view !== 'rules' && !filtered) return chips + card('Transactions', '<p class="copy">No transactions are imported yet. Connect a bank or import the Rocket Money export in Settings.</p>' +
+  if (!all.length && view !== 'rules' && !filtered) return chips + card('Transactions', '<p class="copy">No transactions are imported yet, so what needs tagging is unknown. Connect a bank or import the Rocket Money export in Settings.</p>' +
     '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Open the account ledger</a>');
   if (view === 'rules') return chips + rulesView(data, signedIn);
   const editable = signedIn || data.ledger?.sample;
@@ -198,7 +199,7 @@ function rulesView(data, signedIn) {
     (signedIn ? card('Import Rocket Money rules',
       '<p class="copy">Paste your private rules list (one numbered rule per line). It stays in your signed-in records, never in GitHub or the public site. Rules it can\'t read in full are flagged, not guessed.</p>' +
       '<label class="sr-only" for="rocket-rules">Rocket Money rules</label><textarea id="rocket-rules" rows="6" data-rocket-text></textarea>' +
-      '<button type="button" class="btn" data-rocket-preview>Preview import</button><p role="status" data-rocket-status></p>' +
+      '<button type="button" class="btn" data-rocket-preview disabled>Preview import</button><p class="copy" data-rocket-hint>Paste at least one numbered rule to preview.</p><p role="status" data-rocket-status></p>' +
       '<button type="button" class="btn primary" data-rocket-save hidden>Save rules</button>') : '');
 }
 
@@ -261,7 +262,7 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     '<button type="button" class="btn" data-bills-save>Save</button><p role="status" data-bills-status></p></details>' : '';
   return (month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '') +
     businessCard + householdCard +
-    card('Total cash flow', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow)) + '</div><p class="copy">' + escape(sentence) + '</p>') +
+    card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow)) + '</div><p class="copy">' + escape(sentence) + '</p>') +
     '<p class="copy m-note">Tap any line to see its transactions, filtered by tag.</p>' + bills;
 }
 
@@ -276,6 +277,11 @@ export function spendingScreen({ data, sample, url, params }) {
   if (!rows.length) return chips + card('This ' + period, '<p class="copy">No transactions are imported yet, so spending is unknown.</p>');
   const s = spendingSummary(data, rows, range);
   const label = { week: 'This week', month: 'This month', quarter: 'This quarter', year: 'This year' }[period];
+  // Audit item 32: a period with no imported transactions is unknown, not $0.
+  const dated = rows.filter(r => r.kind !== 'balance' && r.date).map(r => String(r.date)).sort();
+  if (!dated.some(d => d >= range.from && d <= range.to)) return chips + card(label, '<p class="copy">No transactions are imported for ' +
+    escape(formatDate(range.from) + ' to ' + formatDate(range.to)) + ', so spending here is unknown, not zero.' +
+    (dated.length ? ' Imported transactions run from ' + escape(formatDate(dated[0]) + ' to ' + formatDate(dated.at(-1))) + '.' : '') + '</p>');
   return chips + card(label, donut(s) + '<p class="copy">' + escape(formatDate(range.from) + ' to ' + formatDate(range.to)) + '</p>') +
     card('Household only · business shown in Budget', s.lines.length ? s.lines.map(l => line(l.category, '', money(l.amount) + ' · ' + formatPercent(l.share),
       url('/transactions?' + new URLSearchParams(l.category === 'Needs tag' ? { view: 'review' } : { budget: HOUSEHOLD, category: l.category })))).join('') :
@@ -348,9 +354,14 @@ export function bindMoney(document, { data, stub, signedIn }) {
   if (preview && live) {
     let parsed;
     const status = document.querySelector('[data-rocket-status]'), save = document.querySelector('[data-rocket-save]');
+    // Audit item 31: preview stays off until there's something to read.
+    const text = document.querySelector('[data-rocket-text]'), hint = document.querySelector('[data-rocket-hint]');
+    const ready = () => { const has = /\S/.test(text.value); preview.disabled = !has; if (hint) hint.hidden = has; };
+    text.addEventListener('input', ready); ready();
     preview.onclick = () => {
-      parsed = parseRocketRules(document.querySelector('[data-rocket-text]').value);
-      status.textContent = parsed.rules.length + ' rules ready · ' + parsed.flagged.length + ' flagged and not applied';
+      parsed = parseRocketRules(text.value);
+      status.textContent = parsed.rules.length || parsed.flagged.length ? parsed.rules.length + ' rules ready · ' + parsed.flagged.length + ' flagged and not applied'
+        : 'No numbered rules found. Paste one rule per line, starting with its number.';
       save.hidden = !parsed.rules.length;
     };
     save.onclick = async () => {

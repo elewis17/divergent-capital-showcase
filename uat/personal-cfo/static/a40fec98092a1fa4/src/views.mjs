@@ -315,9 +315,10 @@ const question = (number, label) => `<h2 class="question"><span>${number}</span>
 function ring(coverage, label = 'Coverage') {
   const value = pct(coverage);
   const fill = Math.max(0, Math.min(1, coverage));
-  return `<svg class="ring" viewBox="0 0 136 136" role="img" aria-label="${e(value + ' ' + label.toLowerCase())}">
+  // Audit item 25: own class names, so Today's ring styles can't fill this arc solid.
+  return `<svg class="ring cockpit-ring" viewBox="0 0 136 136" role="img" aria-label="${e(value + ' ' + label.toLowerCase())}">
     <circle class="ring-track" cx="68" cy="68" r="55" fill="none" stroke-width="9"/>
-    <circle class="ring-value" cx="68" cy="68" r="55" fill="none" stroke-width="9" pathLength="100" stroke-dasharray="${fill * 100} 100" transform="rotate(-90 68 68)"/>
+    <circle class="ring-arc" cx="68" cy="68" r="55" fill="none" stroke-width="9" pathLength="100" stroke-dasharray="${fill * 100} 100" transform="rotate(-90 68 68)"/>
     <text x="68" y="67" text-anchor="middle" class="ring-number">${e(value)}</text>
     <text x="68" y="84" text-anchor="middle" class="ring-label">${e(label.toUpperCase())}</text>
   </svg>`;
@@ -452,10 +453,12 @@ function payoffLine(data, masterData) {
 
 export function payoffPlan({ data, baseline, masterData }, token) {
   const preview = data.environment !== 'live';
-  if(data.flow) return layout('Payoff plan',confidenceLink(baseline,data)+(bridgePanel(data,baseline)||'<p>Loan or rental evidence pending.</p>')+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
-  if (!data.financialProfile?.payoff) return layout('Payoff plan', section('No payoff plan yet',
+  // Audit item 35: the payoff page is Plan's detail, so it says so and links back.
+  const back = '<a class="quiet-link m-back" href="/?tab=plan">← Back to Plan</a>';
+  if(data.flow) return layout('Payoff plan',back+confidenceLink(baseline,data)+(bridgePanel(data,baseline)||'<p>Loan or rental evidence pending.</p>')+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
+  if (!data.financialProfile?.payoff) return layout('Payoff plan', back + section('No payoff plan yet',
     '<p>Add the mortgage and payoff savings details in Settings to see when the payoff could be funded.</p>' +
-    button('Open Settings', '/inputs#cash-plans')), token, '/decisions/payoff', '', preview, '/decisions');
+    button('Open Settings', '/inputs#cash-plans')) + bridgePanel(data, baseline), token, '/decisions/payoff', '', preview, '/decisions');
   const { profile, principal, balance, savedTarget, goal, funded, plan, projection } = payoffFigures(data, masterData);
   const track = payoffTimeline(plan, projection.date);
   const coverage = payoffCoverage(principal, balance);
@@ -466,7 +469,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
   const principalReduction = originalPrincipal > 0 && Number.isFinite(principal) ? originalPrincipal - principal : null;
   const budget = baseline.position;
   const toggle = (name, title, detail, on = true) => `<label class="payoff-toggle"><span><strong>${e(title)}</strong><small>${e(detail)}</small></span><input type="checkbox" name="${name}"${on ? ' checked' : ''}></label>`;
-  return layout('Payoff plan', `${confidenceLink(baseline, data)}${bridgePanel(data,baseline)}
+  return layout('Payoff plan', `${back}${confidenceLink(baseline, data)}${bridgePanel(data,baseline)}
     <div class="cockpit-hero payoff-plan" data-payoff-plan data-principal="${e(principal)}" data-dedicated="${e(balance)}" data-payoff-start="${e(plan.start)}" data-payoff-target="${e(plan.target)}" data-payoff-remaining="${e(plan.remaining)}" data-payoff-transfer="${e(plan.salary)}" data-payoff-rentals="${e(plan.rentalAnnual)}" data-payoff-bonus="${e(plan.bonusAnnual)}">
       ${heroBackdrop}
       <div class="hero-in">
@@ -766,7 +769,7 @@ export function forecast({ data, baseline, scenario = 'base', change }, token) {
       <div class="actions">${button('See Money Flow', '/money-flow', 'ghost')}</div>
     </section>
     ${budget || savings ? `<div class="dashboard-detail">${budget ? section('Recorded monthly budget', budget + button('Review income and expenses', '/inputs#income')) : ''}${savings || ''}</div>` : ''}
-    <details class="panel"><summary>Payoff and reserve details</summary>${bridgePanel(data,baseline)}${sweepPanel(data,baseline)}</details>
+    <section class="panel"><h2>Payoff and sweeps</h2><p>The payoff bridge, target and projected dates live on one page so they can't drift apart.</p>${button('Open payoff detail →', '/decisions/payoff')}</section>
     <section class="panel"><h2>Forecast events</h2>${eventSchedule(data)}</section>
     <div class="forecast-grid">${cards}${durabilityHelp()}</div>${traces.sheets()}`, token, '/forecast',
       'Compare coverage and financial independence under three sets of assumptions.', data.environment !== 'live');
@@ -885,13 +888,15 @@ export function moneyFlow({ data, baseline, property }, token) {
       a.name + ' · ' + (data.basis?.['accounts.' + a.id + '.distribution']?.source || (a.mode === 'draw' ? 'Withdrawals shown separately' : a.distribution ? 'Settings' : 'Zero assumed · verify distributions'))).join(' / '), href: '/inputs#investments' }],
     ['Sustainable investment cash flow', row.sustainable, { basis: forecastBasis, formula: 'Distributable rental cash flow plus basement rent and investment distributions.' }],
     ['Household spending', -row.normalizedSpending, { basis: data.basis?.spending ?? forecastBasis, formula: 'Spending categories plus the monthly irregular allowance and primary mortgage principal and interest.', href: '/inputs#spending' }],
-    ['Monthly gap', row.gap, { basis: forecastBasis, formula: 'Household spending less sustainable investment cash flow, floored at zero.' }]
+    // Audit item 26: a shortfall is money missing, so it shows as negative, like spending.
+    ['Monthly shortfall', Number.isFinite(row.gap) ? -row.gap : null, { basis: forecastBasis, formula: 'Household spending less sustainable investment cash flow, floored at zero. Paychecks cover it.' },
+      row.gap === 0 ? '$0 · fully funded' : null]
   );
   const selectProperty = row.rentals.length > 1 ? `<nav class="segments" aria-label="Rental property">
     <a href="/money-flow"${!property ? ' aria-current="page"' : ''}>All properties</a>${row.rentals.map(x => `<a href="/money-flow?property=${encodeURIComponent(x.id)}"${x.id === property ? ' aria-current="page"' : ''}>${e(x.name)}</a>`).join('')}</nav>` : '';
   const max = Math.max(1, ...flow.map(([, value]) => Number.isFinite(value)?Math.abs(value):0));
   return layout('Money Flow', `${confidenceLink(baseline, data)}${selectProperty}${data.snapshotMonth ? '<p>Rental snapshot · ' + e(data.snapshotMonth) + ' · ' + e(data.rentalNotice) + '</p>' : ''}<div class="forecast-grid"><section class="panel waterfall"><h2>${record ? e(record.name) : 'Monthly waterfall · forecast'}</h2>
-    ${flow.map(([name, value, source]) => `<div class="waterfall-row"><div><span>${e(name)}</span><meter min="0" max="${max}" value="${Math.abs(value)}" aria-hidden="true"></meter></div>${traces.control(name, money(value), source)}</div>`).join('')}
+    ${flow.map(([name, value, source, text]) => `<div class="waterfall-row"><div><span>${e(name)}</span><meter min="0" max="${max}" value="${Math.abs(value)}" aria-hidden="true"></meter></div>${traces.control(name, text ?? money(value), source)}</div>`).join('')}
     <p class="muted">Escrowed taxes and insurance are counted once.</p></section>
     <section class="panel"><h2>Forecast summary</h2>${coverageNote(data,baseline,row)}${summary([
       ['Current spending coverage', data.allRentalsExcluded || data.rentalStatus === 'unavailable' ? 'Pending rental evidence' : pct(row.coverage)], ...dates(baseline, data.asOf)

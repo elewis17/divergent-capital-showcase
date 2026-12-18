@@ -833,3 +833,13 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 .m-chips a{display:inline-flex;align-items:center}
 .m-filter{align-items:center}
 @media(min-width:900px){.money:has(>.m-filter){grid-template-columns:minmax(0,1fr)}}
+/* Audit item 37: every sub-tab stays visible on a phone. Wrap to a second row instead of hiding
+   Safe and Statements off the right edge with no hint that the row scrolls. */
+.subnav-bar .subnav{flex-wrap:wrap;overflow:visible}
+@media(max-width:420px){.subnav-bar .subnav a{padding:0 var(--dc-space-3);font-size:.82rem}}
+/* Audit item 25: the Cockpit ring keeps a visible arc and number in both themes */
+.ring.cockpit-ring{width:150px;height:150px}
+.ring.cockpit-ring circle.ring-arc{fill:none;stroke:var(--dc-accent);stroke-width:9;stroke-linecap:round}
+.ring.cockpit-ring circle.ring-track{stroke:var(--dc-border,rgba(127,127,127,.35));stroke-width:9}
+.cockpit-ring .ring-number{fill:var(--dc-text);font:700 28px var(--dc-font-ui);letter-spacing:-.03em}
+.cockpit-ring .ring-label{font-size:9px;letter-spacing:.12em}
