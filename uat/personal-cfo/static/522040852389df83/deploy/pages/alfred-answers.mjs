@@ -1,3 +1,4 @@
+import { sourceDate } from '../../src/views.mjs';
 import { COVERAGE_DEFINITION, EXTRAPOLATED, coverageFacts, coverageLabel, extrapolated } from '../../src/plan-facts.mjs';
 // Questions run against the signed-in app's in-memory facts. This module never
 // makes network requests or accepts a household ID, access token, or URL.
@@ -112,7 +113,7 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
     const sources = [{ label: 'Money Flow · Forecast breakdown', href: url('/money-flow') },
       { label: 'Settings · Spending' + (data.basis?.spending?.asOf ? ' · ' + data.basis.spending.asOf : ''), href: url('/inputs#spending') },
       { label: 'Settings · Investment distributions', href: url('/inputs#investments') },
-      { label: 'DealStack · ' + (data.snapshotAsOf?.slice(0, 10) || 'Snapshot pending'), href: url('/inputs#dealstack') },
+      { label: 'DealStack property records · ' + (sourceDate(data.snapshotAsOf, data.maxAgeDays ?? 35) || 'snapshot pending'), href: url('/inputs#dealstack') },
       ...(data.flow?[{label:'Basement rent · household profile · '+(data.financialProfile?.asOf??'date unknown'),href:url('/money-flow')}]:[]),forecastSource[1]];
     const facts = current ? [
       ['Rental cash after costs', rentalGap ? 'Pending' : formatMoney(current.rentalCash)],

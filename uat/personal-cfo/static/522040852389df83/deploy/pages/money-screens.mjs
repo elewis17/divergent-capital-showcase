@@ -9,7 +9,7 @@ import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/f
 import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
 import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
   parseRocketRules, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements } from '../../src/money.mjs';
-import { BASEMENT_RULE, cashPools } from '../../src/plan-facts.mjs';
+import { BASEMENT_RULE, cashPools, costGapNote, costGaps, householdBridge, takeHome } from '../../src/plan-facts.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
@@ -80,7 +80,7 @@ function transactionRow({ row, tag }, data, selectable) {
 export function accountsScreen({ data, sample, records, url, banking }) {
   const add = banking ? '<a class="cta" href="' + url('/inputs#banking') + '">+ Add account with Plaid</a>' : '';
   if (sample) {
-    const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: accountPurpose.Expense };
+    const label = { checking: accountPurpose.Personal, rental: rentalPurpose, card: 'Credit card · paid monthly from Expense checking' };
     // Same checking figure Safe to spend starts from.
     const checking = sample.checking / 100;
     // Same breakdown as signed in, from the fictional accounts (Muse finding 2 on task #250).
@@ -109,8 +109,18 @@ export function accountsScreen({ data, sample, records, url, banking }) {
     if (o) return 'Synced ' + formatDate(String(o.retrievedAt).slice(0, 10)) + ' · Plaid';
     return entry.value == null ? 'Unrecorded · not connected' : (entry.source ?? 'Recorded') + (entry.date ? ' · ' + entry.date : '');
   };
-  const main = data.flow.entries.filter(e => accountPurpose[e.name] || rentals.has(e.name));
-  const other = data.flow.entries.filter(e => !main.includes(e) && e.value != null);
+  // Each real account once (audit item 13): when the same name comes from two sources, keep the
+  // one with a recorded balance, newest first. Unnamed placeholders aren't accounts.
+  const byName = new Map();
+  for (const e of data.flow.entries) {
+    if (!e?.name || /^(other|placeholder|unnamed)$/i.test(e.name.trim())) continue;
+    const prior = byName.get(e.name);
+    const better = !prior || (prior.value == null && e.value != null) || (e.value != null && String(e.date ?? '') > String(prior.date ?? ''));
+    if (better) byName.set(e.name, e);
+  }
+  const entries = [...byName.values()];
+  const main = entries.filter(e => accountPurpose[e.name] || rentals.has(e.name));
+  const other = entries.filter(e => !main.includes(e) && e.value != null);
   const counted = main.filter(e => e.name !== 'Financial Freedom');
   const missing = counted.filter(e => !Number.isFinite(e.value));
   const total = counted.reduce((n, e) => n + (Number.isFinite(e.value) ? e.value : 0), 0);
@@ -226,6 +236,8 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
   const position = datedPosition(data, baseline) ?? baseline.current;
   const business = businessPlan(position);
   const home = householdPlan(data, position);
+  const gaps = costGaps(data);
+  const bridge = householdBridge(data, position);
   // A category list keeps a drill-down to exactly the budget lines it came from (Muse finding 1 on task #250).
   // Transaction tags use Rocket Money categories, not budget line names, so household lines filter
   // by money out (and bills vs spending) instead of by name (Muse finding 1 on task #250).
@@ -243,14 +255,15 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     line('Expenses', 'Operating costs', out(business.expenses), drill('*business')),
     line('Mortgage', 'Includes escrow: interest + taxes + insurance', out(business.mortgage), drill('*business', 'Mortgage')),
     line('Fixed costs', 'Capital, reserves and tax set-aside', out(business.fixed), drill('*business')),
-    line('Business profit', '', plan(business.profit), drill('*business'), true)].join('')) :
+    line('Business profit', costGapNote(gaps), plan(business.profit), drill('*business'), true)].join('')) :
     card('Business · P&L', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
   const nested = home.spending.map(s => line('· ' + s.name, '', out(s.amount), drill(HOUSEHOLD, s.name))).join('');
   const householdCard = card('Household', [
     line('Bills & utilities', home.bills.map(b => b.name).join(' · ') || 'No bill budgets chosen', out(home.billsTotal), drill(HOUSEHOLD, null, 'bills')),
     line('Spending', home.spending.map(s => s.name).slice(0, 4).join(' · ') + (home.spending.length > 4 ? ' · …' : ''), out(home.spendingTotal), drill(HOUSEHOLD, null, 'spending')),
     '<details class="m-nest"><summary>Spending budgets</summary>' + nested + '</details>',
-    home.other ? line('Other planned costs', 'In the forecast but not a budget line (for example escrow or the home loan)', out(home.other)) : '',
+    home.other ? '<details class="m-nest"><summary>Other planned costs · ' + escape(formatMoney(-home.other)) + '</summary>' +
+      bridge.rows.slice(1).map(([name, value, why]) => line('· ' + name, why, value == null ? 'Unknown' : out(value), url('/inputs#spending'))).join('') + '</details>' : '',
     line('Household total', '', out(home.total), drill(HOUSEHOLD, null, 'out'), true)].join(''));
   const flow = business && home.total != null ? business.profit - home.total : null;
   const share = business && home.total > 0 ? business.profit / home.total : null;
@@ -262,7 +275,7 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     '<button type="button" class="btn" data-bills-save>Save</button><p role="status" data-bills-status></p></details>' : '';
   return (month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '') +
     businessCard + householdCard +
-    card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow)) + '</div><p class="copy">' + escape(sentence) + '</p>') +
+    card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow) + (gaps.length ? ' · provisional' : '')) + '</div><p class="copy">' + escape(sentence) + (gaps.length ? ' ' + escape(costGapNote(gaps)) + '.' : '') + '</p>') +
     '<p class="copy m-note">Tap any line to see its transactions, filtered by tag.</p>' + bills;
 }
 
@@ -462,6 +475,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
   }
   const position = datedPosition(data, baseline) ?? baseline.current;
   const s = statements(data, position);
+  const pay = takeHome(data, position);
   const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
   const period = month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '';
   const signedMoney = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(value);
@@ -469,10 +483,10 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
     const business = s.business ? card('Business', [
       line('Income', 'Rent, distributions and basement', plan(s.business.income), drillTo(url, '*business')),
       line('Expenses + mortgage + fixed', 'Mortgage includes escrow', out(s.costs), drillTo(url, '*business')),
-      line('Business profit', '', signedMoney(s.business.profit), null, true)].join('')) :
+      line('Business profit', costGapNote(costGaps(data)), signedMoney(s.business.profit), null, true)].join('')) :
       card('Business', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
     return chips + period + business + card('Household', [
-      line('Paycheck income', 'W-2, after tax', plan(s.pay), drillTo(url, HOUSEHOLD, 'Paychecks')),
+      line('Paycheck income', (pay.grown ? 'W-2 after tax · ' + money(pay.base) + ' in Settings, grown for this month' : 'W-2 after tax · same as Settings'), plan(s.pay), drillTo(url, HOUSEHOLD, 'Paychecks')),
       line('Bills + spending', 'Same total as Budget', out(s.spent), drillTo(url, HOUSEHOLD)),
       line('Household surplus', '', signedMoney(s.surplus), null, true)].join('')) +
       '<p class="copy m-note">Tap any line for its transactions. Transfers never count as income or spending. ' + escape(BASEMENT_RULE) + '</p>';

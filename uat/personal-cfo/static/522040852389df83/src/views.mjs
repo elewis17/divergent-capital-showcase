@@ -3,7 +3,7 @@ import { payoffCoverage, payoffMonthLabel, payoffProjection, payoffTimeline } fr
 import { alfredHome } from './environment.mjs';
 import { formatMoney, formatMonthly, formatPercent } from './format.mjs';
 import { masterDataTotals } from './master-data.mjs';
-import { BASEMENT_RULE, cashPools, BONUS_NOTE, COVERAGE_DEFINITION, DISPLAY_MONTHS, EXTRAPOLATED, coverageFacts, coverageLabel, displayStart, extrapolated } from './plan-facts.mjs';
+import { BASEMENT_RULE, cashPools, takeHome, householdBridge, BONUS_NOTE, COVERAGE_DEFINITION, DISPLAY_MONTHS, EXTRAPOLATED, coverageFacts, coverageLabel, displayStart, extrapolated } from './plan-facts.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
@@ -16,8 +16,11 @@ function coverageNote(data,baseline,current){
   return '<p class="muted">'+e(date(data.asOf,current.month))+' · '+e(COVERAGE_DEFINITION)+reason+'</p>';
 }
 const pct = value => formatPercent(value);
+// Audit items 28 and 29: money amounts show to the cent, not as raw floats. Rates (below 1) keep
+// their precision, and whole numbers stay as they are.
+const shown = (value, type) => type === 'number' && Number.isFinite(value) && !Number.isInteger(value) && Math.abs(value) >= 1 ? Math.round(value * 100) / 100 : value;
 function field(name, label, value, type = 'number') {
-  return `<label>${e(label)}<input name="${e(name)}" data-type="${type}" type="${type}" value="${e(value)}"${type === 'number' ? ' step="any" placeholder="Enter value"' : ''}></label>`;
+  return `<label>${e(label)}<input name="${e(name)}" data-type="${type}" type="${type}" value="${e(shown(value, type))}"${type === 'number' ? ' step="any" placeholder="Enter value"' : ''}></label>`;
 }
 function select(name, label, value, entries) {
   return `<label>${e(label)}<select name="${e(name)}"><option value="">Choose…</option>${entries.map(([key, title]) => `<option value="${e(key)}"${key === value ? ' selected' : ''}>${e(title)}</option>`).join('')}</select></label>`;
@@ -233,11 +236,22 @@ const confidenceLink = (baseline, data) => `<a class="confidence-bar" data-statu
   <span class="confidence-source">${e(syncCopy(data))}</span><span class="confidence-more">Data confidence <span aria-hidden="true">→</span></span>
 </a>`;
 
+// Audit item 20: a source shows a readable date, says what DealStack is, and warns when it's old.
+export function sourceDate(iso, maxAgeDays = 35, now = Date.now()) {
+  if (!iso || Number.isNaN(Date.parse(iso))) return null;
+  const hasTime = /T\d{2}:\d{2}/.test(iso);
+  const when = new Date(hasTime ? iso : iso.slice(0, 10) + 'T12:00:00Z');
+  const text = new Intl.DateTimeFormat('en-US', hasTime ? { month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' }
+    : { month: 'short', day: 'numeric', year: 'numeric', timeZone: 'UTC' }).format(when);
+  const days = Math.floor((now - when.getTime()) / 86400000);
+  return text + (days > maxAgeDays ? ' · stale, ' + days + ' days old' : days >= 0 ? ' · ' + (days === 0 ? 'today' : days + (days === 1 ? ' day' : ' days') + ' old') : '');
+}
 function syncCopy(data) {
-  if (data.rentalStatus === 'connected' && data.snapshotAsOf) return 'DealStack · Snapshot ' + data.snapshotAsOf;
-  if (data.rentalStatus === 'connected') return 'DealStack · Snapshot available';
-  if (data.lastRentalSnapshot) return 'DealStack disconnected · Last snapshot ' + data.lastRentalSnapshot;
-  return 'DealStack disconnected · Snapshot unavailable';
+  const age = data.maxAgeDays ?? 35;
+  if (data.rentalStatus === 'connected' && data.snapshotAsOf) return 'DealStack property records · ' + sourceDate(data.snapshotAsOf, age);
+  if (data.rentalStatus === 'connected') return 'DealStack property records · snapshot available';
+  if (data.lastRentalSnapshot) return 'DealStack property records disconnected · last snapshot ' + (sourceDate(data.lastRentalSnapshot, age) ?? data.lastRentalSnapshot);
+  return 'DealStack property records disconnected · snapshot unavailable';
 }
 
 function traceViews(asOf) {
@@ -915,6 +929,27 @@ const debtControls = (prefix, debt) => grid([
 ].join(''));
 // Audit item 10: required is never below the six-month floor, and a blank balance leaves the gap
 // unknown instead of counting as zero.
+// Audit item 17: Settings shows the same household total Budget and Forecast use, and how the
+// budget lines above add up to it.
+function householdTotalLine(data, baseline) {
+  if (!baseline) return '';
+  const b = householdBridge(data, datedPosition(data, baseline) ?? baseline.current);
+  if (b.total == null) return '';
+  return '<p class="muted">Household total in the forecast this month · ' + e(money(b.total)) + ' = ' +
+    b.rows.map(([name, value]) => e(name.toLowerCase()) + ' ' + (value == null ? 'unknown' : e(money(value)))).join(' + ') + '. Budget shows the same total.</p>';
+}
+// Audit item 14: balance (with its source and date) is shown apart from the floor, and the floor is
+// the forecast's own number, so Settings and Forecast can't disagree.
+function propertyReserveLine(p, data, baseline) {
+  const plan = (data.propertyCashPlans ?? []).find(c => c.name === (p.profileName ?? p.name) || c.name === p.name);
+  const floor = baseline ? sweepPlan(data, baseline)?.find?.(x => x.name === p.name || x.id === p.id)?.floor : null;
+  const target = Number.isFinite(floor) ? floor : p.reserveTarget;
+  const balance = Number.isFinite(plan?.balance) ? plan.balance : p.reserveBalance;
+  const asOf = p.basis?.reserveBalance?.asOf ?? data.financialProfile?.asOf;
+  return (Number.isFinite(balance) ? 'Checking ' + money(balance) + (asOf ? ' · as of ' + asOf : '') : 'Checking balance not recorded') +
+    ' · floor ' + (Number.isFinite(target) ? money(target) + (Number.isFinite(floor) ? ' (forecast)' : ' (DealStack target)') : 'pending') +
+    (Number.isFinite(balance) && Number.isFinite(target) ? (balance >= target ? ' · ' + money(balance - target) + ' above the floor' : ' · ' + money(target - balance) + ' below the floor') : '');
+}
 export function reserveStatus(r, floor) {
   const emergency = (r.kind || (/^emergency/i.test(r.name ?? '') ? 'emergency' : '')) === 'emergency';
   const target = Number.isFinite(r.target) ? r.target : null;
@@ -1002,6 +1037,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
         evidence(p + '.evidence.' + k, basis['accounts.' + r.id + '.' + k], words(k) + ' basis')).join('')));
   const mortgageSavings = data.mortgageSavings ?? {};
   const payoffProgress = mortgageSavingsProgress(mortgageSavings);
+  const pay = takeHome(data, baseline ? datedPosition(data, baseline) ?? baseline.current : null);
   const householdEmergencyTarget = (baseline&&datedPosition(data,baseline))?.emergencyTarget ?? baseline?.position?.householdEmergencyTarget;
   const cashPlanFields = (prefix, plan) => {
     const position = propertyCashAvailability(plan);
@@ -1032,6 +1068,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
   <form class="stack" data-json action="/inputs" method="post">${csrf(token)}
   ${inputGroup('spending', 'Household spending', `<div class="section-lead"><strong>${total == null ? 'Spending total pending' : e(money(total)) + ' / mo'}</strong><span class="muted">${status[0]} verified · ${status[1]} estimates</span></div>
     <p>Review imports before counting them. Card payments are excluded and escrow is entered once.</p>
+    ${householdTotalLine(data, baseline)}
     ${misc && total ? `<p class="muted">Misc is ${pct(misc.amount / total)} of spending. Review the largest items.</p>` : ''}
     ${rows.length ? '' : '<p>No spending yet. Add categories or import a summary.</p>'}
     <div class="collection" data-collection="spending"><div class="rows">
@@ -1040,7 +1077,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     ${evidence('basis.spending', basis.spending, 'Spending total basis')}
     ${grid(field('irregular', 'Annual irregular spending', data.irregular) + field('irregularMonth', 'Annual expense month (0 = spread across the year)', data.irregularMonth))}
     ${evidence('basis.irregular', basis.irregular, 'Irregular spending basis')}`)}
-  ${inputGroup('income', 'Income', grid(field('w2', 'Monthly after-tax W-2 income', data.w2)) + evidence('basis.w2', basis.w2, 'Income basis'))}
+  ${inputGroup('income', 'Income', grid(field('w2', 'Monthly after-tax W-2 income', data.w2)) + (pay.base != null ? '<p class="muted take-home">Take-home · ' + e(money(pay.base)) + ' a month × 12 = ' + e(money(pay.annual)) + ' a year. This is the one take-home figure every screen uses' + (pay.grown ? '; forecast months grow it with income growth (' + e(money(pay.month)) + ' in the current forecast month)' : '') + '.</p>' : '') + evidence('basis.w2', basis.w2, 'Income basis'))}
   ${inputGroup('cash', 'Cash & liquidity', grid(field('cash', 'Recorded household cash', data.cash)) + (data.flow ? '<h3>How the totals add up</h3>' + summary(cashPools(data).lines.map(l => [l.label + (l.sub ? ' · ' + l.sub : ''), l.value == null ? 'Unknown' : money(l.value)])) + '<p class="muted">' + e(BASEMENT_RULE) + '</p>' : '') + (baseline?.current ? summary([['Liquid after payoff allocation',money(datedPosition(data,baseline)?.opening.cash)],['After reserves',money(datedPosition(data,baseline)?.availableCash)]]) : '') + evidence('basis.cash', basis.cash, 'Unrestricted cash basis'))}
   ${inputGroup('mortgage', 'Primary residence mortgage', select('homeDebtState', 'Mortgage status', debtState(data.homeDebt), mortgageOptions) +
     debtControls('homeDebt', data.homeDebt) + evidence('basis.homeDebt', basis.homeDebt, 'Mortgage basis'))}
@@ -1048,7 +1085,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     grid(field('contribution', 'Committed monthly investment contribution', data.contribution) +
       select('contributionAccount', 'Contribution account', data.contributionAccount, values(data.accounts))))}
   ${inputGroup('reserves', 'Reserves', `<p>Emergency floor · at least 6 months of household spending${householdEmergencyTarget != null ? ' · ' + e(money(householdEmergencyTarget)) : ''}.</p>
-    ${data.properties?.length ? '<h3>Property reserves · DealStack</h3>' + summary(data.properties.map(p => [p.name, (Number.isFinite(p.reserveBalance) ? money(p.reserveBalance) : 'Balance pending') + ' · ' + (Number.isFinite(p.reserveTarget) ? money(p.reserveTarget) + ' target' : 'Target pending') + (p.basis?.reserveBalance?.source?.startsWith('Property checking') ? ' · Checking estimate as of ' + p.basis.reserveBalance.asOf : '')])) : ''}
+    ${data.properties?.length ? '<h3>Property reserves · DealStack</h3>' + summary(data.properties.map(p => [p.name, propertyReserveLine(p, data, baseline)])) + '<p class="muted">Checking balance and its date come from the property checking plan. The floor is six months of that property\'s expenses, the same number the forecast and sweeps use. Anything above the floor is swept quarterly.</p>' : ''}
     <p>Emergency targets include the spending floor above. A blank funded balance remains unverified.</p>
     <p>Enter reserve balances separately from unrestricted cash. Enter property targets in DealStack.</p>
     ${list('reserves', data.reserves ?? [], (p, r) => editable(grid(field(p + '.name', 'Reserve name', r.name, 'text') +

@@ -3,7 +3,7 @@
 
 import { sweepPlan } from '../../src/engine.mjs';
 import { formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
-import { COVERAGE_DEFINITION, EXTRAPOLATED, coverageFacts, coverageLabel, payoffFacts } from '../../src/plan-facts.mjs';
+import { COVERAGE_DEFINITION, EXTRAPOLATED, costGapNote, coverageFacts, coverageLabel, payoffFacts } from '../../src/plan-facts.mjs';
 import { card, line } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -23,7 +23,7 @@ export function coverageBridge(data, baseline) {
       line('· Basement rent', 'Deposits straight to Financial Freedom', part(c.basement.value, c.basement.state)) +
       line('· Investment distributions', '', part(c.distributions.value, c.distributions.state)) + '</details>',
     line('Household total', 'Spending, including irregular costs', perMonth(c.spending)),
-    line('Coverage', c?.partial ? 'Partial · ' + c.missing.join(' and ') + ' not recorded' : '', c?.coverage == null ? 'Unknown' : formatPercent(c.coverage), null, true)].join('') +
+    line('Coverage', [c?.partial ? 'Partial · ' + c.missing.join(' and ') + ' not recorded' : '', costGapNote(c?.costGaps)].filter(Boolean).join(' · '), c?.coverage == null ? 'Unknown' : formatPercent(c.coverage), null, true)].join('') +
     '<p class="copy">' + escape(COVERAGE_DEFINITION) + (c.provisional ? ' Provisional until the forecast inputs are verified.' : '') + '</p>');
 }
 

@@ -1,7 +1,7 @@
 // One definition per concept (production audit, Dec 18). Every screen that shows payoff dates,
 // coverage, the display horizon or reserves reads them from here, so two screens can't disagree.
 
-import { datedPosition, monthLabel, payoffBridge, payoffTarget } from './engine.mjs';
+import { countedSpending, datedPosition, monthLabel, payoffBridge, payoffTarget } from './engine.mjs';
 import { businessPlan } from './money.mjs';
 
 const finite = Number.isFinite;
@@ -54,14 +54,28 @@ export function coverageFacts(data, baseline) {
     rentals, basement, distributions, numerator: finite(position.sustainable) ? position.sustainable : null,
     spending: finite(position.normalizedSpending) ? position.normalizedSpending : null,
     businessIncome: business?.income ?? null, businessCosts: business ? business.expenses + business.mortgage + business.fixed : null,
-    partial: missing.length > 0, missing, provisional: Boolean(baseline?.provisional)
+    partial: missing.length > 0, missing, provisional: Boolean(baseline?.provisional), costGaps: costGaps(data)
   };
+}
+
+// ---------- Unknown costs (audit item 16) ----------
+// Property costs with no evidence run as $0 in the forecast. Any profit or coverage built on them
+// is provisional, and every screen says which costs are assumed.
+const COST_NAMES = { vacancy: 'vacancy', expenses: 'operating costs', escrow: 'escrow', tax: 'rental tax', capex: 'capital expenses', reserve: 'reserve contribution' };
+export function costGaps(data) {
+  const rows = data?.flow ? Object.values(data.flow.properties ?? {}).map(p => [p.name, p.missing ?? []])
+    : (data?.properties ?? []).map(p => [p.name, Object.keys(COST_NAMES).filter(k => Object.hasOwn(p, k) && !finite(p[k]))]);
+  return rows.flatMap(([name, keys]) => keys.filter(k => COST_NAMES[k]).map(k => name + ' · ' + COST_NAMES[k]));
+}
+export function costGapNote(gaps) {
+  return gaps?.length ? 'Provisional · ' + gaps.length + (gaps.length === 1 ? ' cost' : ' costs') + ' assumed $0 until there is evidence (' + gaps.join(', ') + ')' : '';
 }
 
 // Plain label for a coverage share that never hides a partial numerator.
 export function coverageLabel(facts, format) {
   if (!facts || facts.coverage == null) return 'Unknown';
-  return format(facts.coverage) + (facts.partial ? ' · partial, ' + facts.missing.join(' and ') + ' not recorded' : '');
+  return format(facts.coverage) + (facts.partial ? ' · partial, ' + facts.missing.join(' and ') + ' not recorded' : '') +
+    (facts.costGaps?.length ? ' · provisional, ' + facts.costGaps.length + ' assumed $0 ' + (facts.costGaps.length === 1 ? 'cost' : 'costs') : '');
 }
 
 // ---------- Calendar events (audit item 9) ----------
@@ -116,4 +130,32 @@ export function cashPools(data) {
     ],
     household: household.value, travel: travel.value, rental: rental.value, checking, freedom: freedom.value, all: add(checking, freedom.value)
   };
+}
+
+// ---------- Take-home pay (audit item 29) ----------
+// One source: the monthly after-tax W-2 amount in Settings. A forecast month can be higher because
+// of income growth; screens say so instead of showing an unexplained different number.
+export function takeHome(data, position) {
+  const base = finite(data?.w2) ? Math.round(data.w2 * 100) / 100 : null;
+  const month = finite(position?.w2) ? Math.round(position.w2 * 100) / 100 : base;
+  return { base, annual: base == null ? null : Math.round(base * 1200) / 100, month, grown: base != null && month != null && Math.abs(month - base) >= 0.01 };
+}
+
+// ---------- Household total (audit item 17) ----------
+// One definition: the forecast's monthly household spending. Budget lines are the same rows the
+// forecast counts (countedSpending); the bridge shows what the forecast adds on top of them.
+const c2 = v => Math.round(v * 100) / 100;
+export function householdBridge(data, position) {
+  const lines = countedSpending(data?.spending).filter(r => finite(r.amount));
+  const budget = lines.length ? c2(lines.reduce((n, r) => n + r.amount, 0)) : null;
+  const irregular = finite(data?.irregular) ? c2(data.irregular / 12) : null;
+  const home = position?.home ? c2((position.home.principal ?? 0) + (position.home.interest ?? 0)) : 0;
+  const total = finite(position?.normalizedSpending) ? c2(position.normalizedSpending) : null;
+  const growth = total != null && budget != null && irregular != null ? c2(total - budget - irregular - home) : null;
+  const rows = [
+    ['Budget lines', budget, 'Spending categories in Settings'],
+    ['Irregular allowance', irregular, 'Annual irregular spending ÷ 12'],
+    ['Home loan principal + interest', home, 'Primary mortgage payment'],
+    ['Growth and dated spending changes', growth, 'Spending growth since today plus Calendar spending events']];
+  return { budget, irregular, home, growth, total, rows, other: growth == null ? null : c2(irregular + home + growth) };
 }

@@ -9,6 +9,7 @@
 // Sign convention follows the Rocket Money export: positive is money out.
 
 import { merchantKey, rowKey } from './merchant-rules.mjs';
+import { countedSpending } from './engine.mjs';
 
 export const HOUSEHOLD = 'Household';
 export const BUSINESS = 'Business';
@@ -202,7 +203,8 @@ export function businessPlan(position) {
 export function householdPlan(data, position) {
   const chosen = data?.ledger?.billBudgets;
   const isBill = name => Array.isArray(chosen) ? chosen.includes(name) : /bills?\b.*utilit|utilit/i.test(name);
-  const lines = (data?.spending ?? []).filter(s => s.review !== 'excluded' && Number.isFinite(s.amount));
+  // Same rows the forecast counts (audit item 17), so the Budget total can't drift from Forecast.
+  const lines = countedSpending(data?.spending).filter(s => Number.isFinite(s.amount));
   const bills = lines.filter(s => isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
   const spending = lines.filter(s => !isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
   const listed = sum(bills, 'amount') + sum(spending, 'amount');
@@ -216,7 +218,8 @@ export function householdPlan(data, position) {
 
 export const accountPurpose = {
   Personal: 'Paycheck hub · personal spending',
-  Expense: 'Credit card · utilities',
+  // Audit item 13: Expense is a checking account that pays the card and utilities, not the card itself.
+  Expense: 'Checking · pays the credit card and utilities',
   Travel: 'Travel fund',
   'Financial Freedom': 'House payoff'
 };
