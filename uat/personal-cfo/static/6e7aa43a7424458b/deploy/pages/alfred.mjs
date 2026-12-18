@@ -1,3 +1,4 @@
+import { calendarGrid } from './calendar-grid.mjs';
 import { COVERAGE_DEFINITION, calendarEvents, coverageFacts, coverageLabel } from '../../src/plan-facts.mjs';
 import { datedPosition, cashSplit, evaluate, monthLabel, sweepTransfers } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
@@ -301,7 +302,8 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
   const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : 'Your household') + '</span></div>';
   const ledger = moneyData(data, sample);
   const baseline = () => evaluate(data).baseline;
-  const body = screen === 'calendar' ? monthlyCalendar(data, baseline(), url) :
+  const body = screen === 'calendar' ? calendarGrid(ledger, { month: params?.get('m'), today: data.flow?.today ?? new Date().toISOString().slice(0, 10), url }) +
+      '<details class="cal-forecast"><summary>Month by month · cash forecast</summary>' + monthlyCalendar(data, baseline(), url) + '</details>' :
     screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
     screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
     screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
