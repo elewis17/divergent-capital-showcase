@@ -148,14 +148,18 @@ export function accountsScreen({ data, sample, records, url, banking }) {
 // Household money out, split into bills and spending the same way Budget splits its lines.
 const billLike = (name, data) => Array.isArray(data?.ledger?.billBudgets) ? data.ledger.billBudgets.includes(name) : /bills?\b|utilit/i.test(name ?? '');
 function inGroup({ row, tag }, group, data) {
-  if (tag.source === 'move' || !(Number(row.value) > 0)) return false;
+  if (tag.source === 'move') return false;
+  // Muse finding 1 on task #250: business Income lists only money in, Expenses only money out.
+  if (group === 'in') return Number(row.value) < 0;
+  if (!(Number(row.value) > 0)) return false;
+  if (group === 'expenses') return !/mortgage/i.test((tag.category ?? '') + ' ' + (row.description ?? ''));
   return group === 'out' || (group === 'bills') === billLike(tag.category, data);
 }
 
 export function transactionsScreen({ data, url, params, signedIn }) {
   const view = ['recent', 'rules'].includes(params?.get('view')) ? params.get('view') : 'review';
   const budget = params?.get('budget') || null, category = params?.get('category') || null;
-  const group = ['bills', 'spending', 'out'].includes(params?.get('group')) ? params.get('group') : null;
+  const group = ['bills', 'spending', 'out', 'in', 'expenses'].includes(params?.get('group')) ? params.get('group') : null;
   const all = taggedRows(data);
   const review = all.filter(item => item.tag.source === 'review');
   // Audit item 30: with nothing imported, "0 need you" would read as "all tagged".
@@ -172,7 +176,7 @@ export function transactionsScreen({ data, url, params, signedIn }) {
       filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD))
         .filter(i => !group || inGroup(i, group, data));
     const lineName = params.get('line');
-    const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' :
+    const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' + (group ? ' · ' + { in: 'Money in', out: 'Money out', expenses: 'Expenses, not mortgage' }[group] : '') :
       [budget, category ?? (group ? lineName ?? { bills: 'Bills & utilities', spending: 'Spending', out: 'Money out' }[group] : null)].filter(Boolean).join(' · ');
     const [sourceName, sourcePath] = SOURCES[params.get('from')] ?? [];
     const planned = params.get('planned');
@@ -261,10 +265,10 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
   };
   const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
   const businessCard = business ? card('Business · P&L', [
-    line('Income', ['Rent', business.distributions ? 'distributions' : null, business.basement != null ? 'basement' : null].filter(Boolean).join(' + '), plan(business.income), drill('*business')),
-    line('Expenses', 'Operating costs', out(business.expenses), drill('*business')),
+    line('Income', ['Rent', business.distributions ? 'distributions' : null, business.basement != null ? 'basement' : null].filter(Boolean).join(' + '), plan(business.income), drill('*business', null, 'in')),
+    line('Expenses', 'Operating costs', out(business.expenses), drill('*business', null, 'expenses')),
     line('Mortgage', 'Includes escrow: interest + taxes + insurance', out(business.mortgage), drill('*business', 'Mortgage')),
-    line('Fixed costs', 'Capital, reserves and tax set-aside', out(business.fixed), drill('*business')),
+    line('Fixed costs', 'Capital, reserves and tax set-aside', out(business.fixed), drill('*business', null, 'out')),
     line('Business profit', costGapNote(gaps), plan(business.profit), drill('*business'), true)].join('')) :
     card('Business · P&L', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
   const nested = home.spending.map(s => line('· ' + s.name, '', out(s.amount), drill(HOUSEHOLD, s.name))).join('');
@@ -484,15 +488,26 @@ export { BUSINESS };
 
 // ---------- 3.7 Statements ----------
 
-const drillToSource = (url, budget, category, from = 'statements') => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category, from }).filter(([, v]) => v)).toString());
+const drillToSource = (url, budget, category, from = 'statements', group) => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category, group, from }).filter(([, v]) => v)).toString());
 const SOURCES = { budget: ['Budget', '/budget'], statements: ['Statements', '/statements'], 'statements-income': ['Statements · Income', '/statements?view=income'],
   'statements-cash': ['Statements · Cash flow', '/statements?view=cash'] };
+
+// Muse finding 2 on task #250: when one pool is unknown, show what the known pools add up to and
+// the remainder the net change implies for the unknown one. It's implied, never a recorded balance.
+export function remainderLines(s) {
+  if (s.poolTotal != null || s.netChange == null) return '';
+  const unknown = s.pools.filter(p => p.value == null);
+  if (unknown.length !== 1) return '';
+  const known = s.pools.filter(p => p.value != null).reduce((n, p) => n + p.value, 0);
+  return line('Known pools added up', s.pools.filter(p => p.value != null).map(p => p.label).join(' + '), formatMoney(known)) +
+    line('Implied · ' + unknown[0].label, 'Net change less the known pools. Not a recorded balance', formatMoney(s.netChange - known));
+}
 
 export function statementsScreen({ data, baseline, records, sample, url, params }) {
   const view = ['income', 'cash'].includes(params?.get('view')) ? params.get('view') : 'balance';
   const chips = '<div class="m-chips" role="navigation" aria-label="Statements">' + [['balance', 'Balance sheet'], ['income', 'Income'], ['cash', 'Cash flow']].map(([key, label]) =>
     '<a href="' + url('/statements' + (key === 'balance' ? '' : '?view=' + key)) + '"' + (key === view ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div>';
-  const drillTo = (u, budget, category) => drillToSource(u, budget, category, view === 'balance' ? 'statements' : 'statements-' + view);
+  const drillTo = (u, budget, category, group) => drillToSource(u, budget, category, view === 'balance' ? 'statements' : 'statements-' + view, group);
   if (view === 'balance') {
     const sheet = balanceSheet(records, sample);
     const value = item => item.value == null ? (item.counted ? 'Included above' : 'Unknown') : money(item.value);
@@ -512,8 +527,8 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
   const signedMoney = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(value);
   if (view === 'income') {
     const business = s.business ? card('Business', [
-      line('Income', 'Rent, distributions and basement', plan(s.business.income), drillTo(url, '*business')),
-      line('Expenses + mortgage + fixed', 'Mortgage includes escrow', out(s.costs), drillTo(url, '*business')),
+      line('Income', 'Rent, distributions and basement', plan(s.business.income), drillTo(url, '*business', null, 'in')),
+      line('Expenses + mortgage + fixed', 'Mortgage includes escrow', out(s.costs), drillTo(url, '*business', null, 'out')),
       line('Business profit', costGapNote(costGaps(data)), signedMoney(s.business.profit), null, true)].join('')) :
       card('Business', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
     return chips + period + business + card('Household', [
@@ -534,6 +549,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
       line('= Operating cash', 'Business profit + household surplus', signedMoney(s.operating), null, true)].join('')) +
     card('Transfers · not income or spending', s.transfers.map(t => line(t.label, t.key === 'sweeps' ? (s.sweepMonth ? 'Sweep month · rental cash above the six-month floor' : 'Quarterly · none this month') : t.nets && t.value == null ? 'Not recorded yet' : '', transfer(t), drillTo(url, '*transfer'))).join('')) +
     card('By cash pool', s.pools.map(p => line(p.label, p.sub, signedMoney(p.value))).join('') +
+      remainderLines(s) +
       line('= Pools added up', s.poolTotal == null ? s.pools.filter(p => p.value == null).map(p => p.label).join(', ') + ' unknown' : 'Matches net change in cash below', s.poolTotal == null ? 'Unknown · partial' : signedMoney(s.poolTotal), null, true) +
       '<p class="copy">Transfers move money between pools, so they change the pools but not the total. Household checking differs from Budget\'s household surplus because it adds distributions and takes out the transfers to Financial Freedom, travel and investments.</p>') +
     card('Net change in cash', '<div class="m-big' + (s.netChange < 0 ? ' neg' : '') + '">' + (s.netChange == null ? 'Unknown' : signedMoney(s.netChange) + (s.poolTotal == null ? ' · partial' : '')) + '</div>' +

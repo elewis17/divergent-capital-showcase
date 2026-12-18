@@ -105,7 +105,7 @@ function eventSchedule(data) {
 // Audit items 18 and 21: the fund rolls forward and the bridge adds up to the loan balance.
 function rollforwardPanel(data, baseline, b) {
   const r = fundRollforward(data, baseline, b);
-  if (!r) return '';
+  if (!r) return pendingRollforward(data);
   const when = (r.atTarget ? 'your target, ' : r.funded ? 'funding, ' : 'the end of the projection, ') + shortMonth(r.month);
   return '<h3 id="fund-rollforward">Payoff fund · ' + e(when) + '</h3>' + summary([
     ['Opening fund', money(r.opening)],
@@ -118,9 +118,27 @@ function rollforwardPanel(data, baseline, b) {
   ]);
 }
 
+// Muse finding 1 on task #261: when the bridge can't be worked out yet, still show the payoff
+// fund roll-forward, with what's known and what each pending line is waiting on. Never a guess.
+export function pendingRollforward(data) {
+  const fund = Number.isFinite(data.mortgageSavings?.balance) ? data.mortgageSavings.balance : data.flow?.fund?.value;
+  const missing = [
+    data.flow && data.flow.basement == null && 'basement rent',
+    data.flow?.entries && data.flow.entries.some(r => r.value == null) && 'opening Personal + Expense balance',
+    !Number.isFinite(fund) && 'Financial Freedom balance'
+  ].filter(Boolean);
+  const why = missing.length ? 'Waiting on ' + missing.join(', ') : 'Waiting on loan and rental evidence';
+  return '<h3 id="fund-rollforward">Payoff fund · roll-forward pending</h3>' + summary([
+    ['Opening fund', Number.isFinite(fund) ? money(fund) : 'Unknown · not recorded'],
+    ['+ Paycheck savings', 'Pending'], ['+ Basement rent', data.flow?.basement == null ? 'Pending · not recorded' : 'Pending'],
+    ['+ Quarterly sweeps', 'Pending'], ['+ Interest earned', 'Pending'],
+    ['= Closing fund', 'Pending'], ['= Loan balance at your target', 'Pending']
+  ]) + '<p class="muted">' + e(why) + '. Record it in <a href="/inputs#cash-plans">Settings</a> and each line fills in. Pending lines are not counted as zero.</p>';
+}
+
 function bridgePanel(data, baseline) {
   const b = payoffBridge(data,baseline);
-  if (!b) return '';
+  if (!b) return pendingRollforward(data);
   const at = month => month === -1 ? 'Already funded' : date(data.asOf,month);
   const step = b.schedule.find(r => r.freed > 0);
   const owner = payoffTarget(data);
@@ -160,7 +178,7 @@ function bridgePanel(data, baseline) {
   ]) + rollforwardPanel(data, baseline, b) + '<p>Settings · ' + e(data.asOf) + '. Interest accrues before monthly deposits. Funding assumes planned transfers. Redirecting principal and interest starts with the first avoided payment. This scenario leaves the loan in the baseline.</p>' +
     '<details><summary>Monthly balance and savings</summary><div class="table" tabindex="0"><table><thead><tr><th>Month</th><th>Debt</th><th>Saved</th><th>Gap</th><th>Freed</th></tr></thead><tbody>' +
     b.schedule.slice(0,60).map(r => '<tr><th>' + e(at(r.month)) + '</th>' + [r.debt,r.saved,r.gap,r.freed].map(n => '<td>' + money(n) + '</td>').join('') + '</tr>').join('') +
-    '</tbody></table></div></details>' : '<p>Supply a reconciled loan, dedicated savings and monthly transfer to estimate funding.</p>';
+    '</tbody></table></div></details>' : pendingRollforward(data) + '<p>Supply a reconciled loan, dedicated savings and monthly transfer to estimate funding.</p>';
   const goals = (data.planningContext?.goals ?? []).map(([,name,target,age]) => {
     const comparison = /payoff|mortgage/i.test(name) && b.schedule.length ? at(b.crossing)
       : /independence/i.test(name) && !baseline.provisional && b.durable != null ? at(b.durable) : 'Milestone evidence pending';
@@ -488,7 +506,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
   const preview = data.environment !== 'live';
   // Audit item 35: the payoff page is Plan's detail, so it says so and links back.
   const back = '<a class="quiet-link m-back" href="/?tab=plan">← Back to Plan</a>';
-  if(data.flow) return layout('Payoff plan',back+confidenceLink(baseline,data)+(bridgePanel(data,baseline)||'<p>Loan or rental evidence pending.</p>')+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
+  if(data.flow) return layout('Payoff plan',back+confidenceLink(baseline,data)+bridgePanel(data,baseline)+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
   if (!data.financialProfile?.payoff) return layout('Payoff plan', back + section('No payoff plan yet',
     '<p>Add the mortgage and payoff savings details in Settings to see when the payoff could be funded.</p>' +
     button('Open Settings', '/inputs#cash-plans')) + bridgePanel(data, baseline), token, '/decisions/payoff', '', preview, '/decisions');
@@ -970,8 +988,15 @@ function householdTotalLine(data, baseline) {
   if (!baseline) return '';
   const b = householdBridge(data, datedPosition(data, baseline) ?? baseline.current);
   if (b.total == null) return '';
-  return '<p class="muted">Household total in the forecast this month · ' + e(money(b.total)) + ' = ' +
-    b.rows.map(([name, value]) => e(name.toLowerCase()) + ' ' + (value == null ? 'unknown' : e(money(value)))).join(' + ') + '. Budget shows the same total.</p>';
+  // Muse finding 1 on task #256: round each part to whole dollars so the parts add up to the
+  // rounded total exactly. The last known part takes the rounding difference.
+  const total = Math.round(b.total);
+  const parts = b.rows.map(([name, value]) => [name, value == null ? null : Math.round(value)]);
+  const lastKnown = parts.map(([, v]) => v != null).lastIndexOf(true);
+  if (parts.every(([, v]) => v != null) && lastKnown >= 0) parts[lastKnown][1] += total - parts.reduce((n, [, v]) => n + v, 0);
+  const show = v => v == null ? 'unknown' : v === 0 ? '$0 · assumed zero' : money(v);
+  return '<p class="muted" data-household-total="' + total + '">Household total in the forecast this month · ' + e(money(total)) + ' = ' +
+    parts.map(([name, value]) => e(name.toLowerCase()) + ' ' + e(show(value))).join(' + ') + '. Budget shows the same total.</p>';
 }
 // Audit item 14: balance (with its source and date) is shown apart from the floor, and the floor is
 // the forecast's own number, so Settings and Forecast can't disagree.

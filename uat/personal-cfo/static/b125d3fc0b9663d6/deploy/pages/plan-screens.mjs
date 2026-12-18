@@ -38,8 +38,8 @@ export function payoffCard(data, baseline, url) {
     '<p class="copy">' + escape([p.pending, timing, gap, p.projectedExtrapolated && EXTRAPOLATED].filter(Boolean).join(' · ') || 'Projection pending.') + '</p>' +
     (p.others.length ? '<p class="copy">Other recorded dates, not your target: ' + escape(p.others.map(([label, m]) => label + ' ' + formatMonth(m)).join(' · ')) + '</p>' : '') +
     '<p class="copy">If paycheck savings stay as planned. ' + escape(p.bonusNote) + '</p>';
-  return '<a class="m-card m-tap" href="' + escape(url('/decisions/payoff')) + '"><h2 class="eyebrow">Payoff · mortgage payoff</h2>' + body +
-    '<span class="m-more">Payoff detail and bridge</span></a>';
+  return '<a class="m-card m-tap" href="' + escape(url('/decisions/payoff') + '#fund-rollforward') + '"><h2 class="eyebrow">Payoff · mortgage payoff</h2>' + body +
+    '<span class="m-more">Payoff fund roll-forward and bridge</span></a>';
 }
 
 export function sweepsCard(data, baseline) {
