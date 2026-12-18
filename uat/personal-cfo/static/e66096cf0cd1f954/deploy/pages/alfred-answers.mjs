@@ -57,7 +57,7 @@ export function classifyQuestions(question) {
 }
 
 // Audit item 24: every answer carries the same metadata: which forecast, as of which month, and where to go.
-const scenarioFor = { independence: 'Conservative forecast', decision: 'Conservative forecast', coverage: 'Base forecast', 'coverage-reserves': 'Base forecast', payoff: 'Base forecast', cash: 'Recorded balances' };
+const scenarioFor = { independence: 'Conservative forecast', decision: 'Conservative forecast', coverage: 'Base forecast', 'coverage-reserves': 'Base forecast', payoff: 'Base forecast', cash: 'Recorded balances, no forecast scenario' };
 export function answerWithMeta(topic, context) {
   const result = answerAlfred(topic, context);
   if (!Object.hasOwn(scenarioFor, topic)) return result;
@@ -71,6 +71,13 @@ export function answerWithMeta(topic, context) {
   result.destination = result.sources?.[0]?.href ?? null;
   result.basis = (fictional ? 'Fictional · ' : '') + (provisional && topic !== 'cash' ? 'Provisional · ' : '') + result.scenario + ' · as of ' + (result.asOf ?? 'date pending');
   return result;
+}
+
+function cashGapTitle(entries) {
+  const pools = entries.filter(r => /^(Personal|Expense|Travel)$/.test(r.name));
+  const missing = pools.filter(r => r.value == null).map(r => r.name);
+  const list = missing.length > 1 ? missing.slice(0, -1).join(', ') + ' and ' + missing.at(-1) : missing[0] ?? 'a balance';
+  return (missing.length === pools.length ? 'Household cash unknown · ' : 'Household cash · partial, ') + list + ' not recorded';
 }
 
 export function answerAll(question, context) {
@@ -122,9 +129,11 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
     return result;
   }
   if(topic==='cash'&&data.flow) return {
-    title: data.flow.gross==null?'Checking total pending':formatMoney(data.flow.gross)+' in household accounts',
-    explanation:'Personal + Expense + Travel. Travel is earmarked. Rental checking and Financial Freedom are separate.',
-    facts:data.flow.entries.slice(0,4).map(r=>[r.name+' · '+(r.date??'date pending'),formatMoney(r.value)]),
+    // Muse finding #261-4: list only the accounts the total covers, and when one is missing say
+    // the total is partial instead of 'pending' next to amounts.
+    title: data.flow.gross==null?cashGapTitle(data.flow.entries):formatMoney(data.flow.gross)+' in household accounts',
+    explanation:'Personal + Expense + Travel. Travel is earmarked. Rental checking and Financial Freedom are not in this total.',
+    facts:data.flow.entries.filter(r=>/^(Personal|Expense|Travel)$/.test(r.name)).map(r=>[r.name+' · '+(r.date??'date pending'),r.value==null?'Not recorded':formatMoney(r.value)]),
     sources:[{label:'Account ledger and dates',href:url('/inputs#ledger')}]};
   if (topic === 'cash') {
     if (sample) return { title: formatMoney(sample.checking / 100) + ' in sample checking',

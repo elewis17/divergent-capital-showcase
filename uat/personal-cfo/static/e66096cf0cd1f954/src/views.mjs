@@ -21,9 +21,11 @@ const pct = value => formatPercent(value);
 const shown = (value, type) => type === 'number' && Number.isFinite(value) && !Number.isInteger(value) && Math.abs(value) >= 1 ? Math.round(value * 100) / 100 : value;
 // Audit item 28: rates are stored as decimals (0.051). The input keeps that format so saving
 // doesn't change, and a hint under it reads it as a percent.
-const rateField = name => /(rate|return|growth|yield)$/i.test(name.split('.').at(-1));
+const rateField = name => /(rate|return|growth|yield|change|vacancy)$/i.test(name.split('.').at(-1));
+// Muse finding #261-5: every rate gets a hint, worded for what it is. A tax rate isn't "a year".
+const rateUnit = name => { const last = name.split('.').at(-1); return /tax/i.test(last) ? ' tax' : /vacancy/i.test(last) ? ' of rent' : /change$/i.test(last) ? ' a year, added to the base return' : ' a year'; };
 function field(name, label, value, type = 'number') {
-  const hint = type === 'number' && rateField(name) && Number.isFinite(value) && Math.abs(value) < 1 ? `<small class="rate-hint">= ${e((Math.round(value * 10000) / 100).toString())}% a year</small>` : '';
+  const hint = type === 'number' && rateField(name) && Number.isFinite(value) && Math.abs(value) < 1 ? `<small class="rate-hint">= ${e((Math.round(value * 10000) / 100).toString())}%${e(rateUnit(name))}</small>` : '';
   return `<label>${e(label)}<input name="${e(name)}" data-type="${type}" type="${type}" value="${e(shown(value, type))}"${type === 'number' ? ' step="any" placeholder="Enter value"' : ''}>${hint}</label>`;
 }
 function select(name, label, value, entries) {
@@ -505,7 +507,8 @@ function payoffLine(data, masterData) {
 export function payoffPlan({ data, baseline, masterData }, token) {
   const preview = data.environment !== 'live';
   // Audit item 35: the payoff page is Plan's detail, so it says so and links back.
-  const back = '<a class="quiet-link m-back" href="/?tab=plan">← Back to Plan</a>';
+  // Muse finding #254-2: Forecast is one tap away from the payoff detail too.
+  const back = '<a class="quiet-link m-back" href="/?tab=plan">← Back to Plan</a> <a class="quiet-link" href="/forecast">See the Forecast →</a>';
   if(data.flow) return layout('Payoff plan',back+confidenceLink(baseline,data)+bridgePanel(data,baseline)+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
   if (!data.financialProfile?.payoff) return layout('Payoff plan', back + section('No payoff plan yet',
     '<p>Add the mortgage and payoff savings details in Settings to see when the payoff could be funded.</p>' +

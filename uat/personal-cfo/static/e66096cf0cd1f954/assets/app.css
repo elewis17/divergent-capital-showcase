@@ -319,3 +319,7 @@ main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
 .fields label { overflow-wrap: anywhere; }
 @media (min-width: 700px) { body .section-index, body .frame .section-index { flex-wrap: wrap; white-space: normal; overflow-x: visible; row-gap: 4px; } }
 .glossary dl{margin:8px 0 0}.glossary dt{font-weight:600;margin-top:10px}.glossary dd{margin:2px 0 0;color:var(--dc-muted)}
+/* Muse finding #263-2: each definition sits right beside its term. */
+.glossary dl{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 20px}
+.glossary dd{text-align:left;margin:0 0 8px}
+@media (min-width:700px){.glossary dl{grid-template-columns:minmax(160px,max-content) minmax(0,1fr);align-items:baseline}.glossary dt{margin:0}.glossary dd{margin:0}}

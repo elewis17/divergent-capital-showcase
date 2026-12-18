@@ -853,7 +853,7 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 /* Muse finding 6 on task #250: Transactions and Calendar are one list, so they use the full desktop width. */
 @media(min-width:1000px){.money.one-col{grid-template-columns:minmax(0,1fr)}}
 /* Audit item 36: placeholder for the sign-out button while the page loads */
-.auth-pending{visibility:hidden}
+.auth-pending{opacity:.45;pointer-events:none}
 /* Audit item 38: the signed-out demo says so first, with a sign-in button */
 .demo-banner{display:flex;flex-wrap:wrap;align-items:center;gap:12px;margin:0 0 16px;padding:12px 16px;border:1px solid var(--dc-attention,#c98a2b);border-radius:12px;background:var(--dc-surface,transparent)}
 .demo-banner p{margin:0;flex:1 1 260px}
@@ -886,3 +886,9 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 .cal-agenda-day li em{font-style:normal;font-size:.75rem;color:var(--dc-muted);border:1px dashed var(--dc-muted);border-radius:6px;padding:0 4px;margin-left:4px}
 .cal-forecast{margin-top:16px}.cal-forecast>summary{cursor:pointer;font-weight:600;padding:10px 0}
 @media (max-width:560px){.cal-day small{display:none}.cal-day{min-height:48px}}
+/* Muse findings #254-1, #256-4, #266-7: on phones the Settings jump links don't stick under the
+   sticky sub-tabs (they were covering each other), and the row fades at the right edge so it's
+   clear it scrolls. */
+@media (max-width:699px){
+  body .frame .section-index,body .section-index{position:static;padding-right:28px;-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent)}
+}

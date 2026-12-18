@@ -205,6 +205,9 @@ function attentionItems(data, baseline, sample, url, now) {
     if (gap) add('A ' + moneyCents(gap) + ' gap before payday', 'Projected low ' + formatScheduleDay(low.date) + ', below the sample floor', 'Review', '/calendar');
     const review = sample.december.filter(entry => entry.review).length;
     if (review) add(review + (review === 1 ? ' transaction' : ' transactions') + ' to review', 'Fictional sample activity', 'Review', '/?tab=money');
+    // Muse finding #261-2: the Settings review count shows in the sample too.
+    const inputs = reviewCount(data, baseline);
+    if (inputs) add(inputs + (inputs === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
     return items;
   }
   const flow = data.flow, current = flow ? datedPosition(data, baseline) : null;
@@ -249,7 +252,8 @@ export function needsAttention(data, baseline, sample, url, now) {
   const shown = items.slice(0, 2), more = items.slice(2);
   const line = ([label, detail, value, path]) => row(label, detail, value, url(path));
   return '<section class="today-card attention" id="needs-attention"><h2 class="eyebrow">Needs attention</h2>' +
-    (items.length > 2 ? '<p class="copy attention-why">Top 2 of ' + items.length + ', most urgent first. The rest are under "more".</p>' : '') +
+    (items.length > 2 ? '<p class="copy attention-why">Top 2 of ' + items.length + ', most urgent first. The rest are under "more".</p>'
+      : items.length ? '<p class="copy attention-why">' + (items.length === 1 ? '1 item' : 'Both items') + ', most urgent first.</p>' : '') +
     (items.length ? '' : '<p class="copy">Nothing needs your attention right now.</p>') + shown.map(line).join('') +
     row('Cash left after reserves', 'Before upcoming bills', cashLeft(data, baseline), url('/inputs#cash')) +
     (more.length ? '<details class="more"><summary>' + more.length + ' more</summary>' + more.map(line).join('') + '</details>' : '') + '</section>';
@@ -273,6 +277,15 @@ const screens = {
 };
 
 // The Money screens read one ledger: the household's own, or the fictional sample in UAT.
+// Muse finding #266-2: the fictional sample only has December, so the calendar can't show what
+// repeats. For the calendar only, the sample's recurring rows are repeated in the two months before.
+export function sampleHistory(ledger) {
+  const rows = ledger?.ledger?.rows ?? [];
+  const back = (date, n) => { const d = new Date(date + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 10); };
+  const recurring = rows.filter(r => r.kind !== 'review' && !String(r.id).startsWith('sample-hist'));
+  const extra = [1, 2].flatMap(n => recurring.map(r => ({ ...r, id: 'sample-hist' + n + '-' + r.id, date: back(r.date, n) })));
+  return { ...ledger, ledger: { ...ledger.ledger, rows: [...extra, ...rows] } };
+}
 export const moneyData = (data, sample) => sample ? sampleLedger(sample, data) : data;
 
 export function alfredReview({ base, tab, screen, params, stub, data, sample, signedIn }) {
@@ -302,8 +315,9 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
   const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : 'Your household') + '</span></div>';
   const ledger = moneyData(data, sample);
   const baseline = () => evaluate(data).baseline;
-  const body = screen === 'calendar' ? calendarGrid(ledger, { month: params?.get('m'), today: data.flow?.today ?? new Date().toISOString().slice(0, 10), url }) +
-      '<details class="cal-forecast"><summary>Month by month · cash forecast</summary>' + monthlyCalendar(data, baseline(), url) + '</details>' :
+  const body = screen === 'calendar' ? calendarGrid(sample ? sampleHistory(ledger) : ledger, { month: params?.get('m'), today: data.flow?.today ?? new Date().toISOString().slice(0, 10), url }) +
+      // Muse finding #266-1: the 60-month forecast is open under the grid, not tucked away.
+      '<details class="cal-forecast" open><summary>Month by month · cash forecast</summary><p class="extra">The grid above shows posted transactions. The forecast below shows month-end balances, which stay pending until opening balances are recorded.</p>' + monthlyCalendar(data, baseline(), url) + '</details>' :
     screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
     screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
     screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
@@ -336,7 +350,7 @@ export function alfredShell({base,active,sub,signedIn,sample,content=''}) {
   const href = key => url('/?tab=' + key);
   const start = symbols + '<a class="skip" href="#main">Skip to briefing</a><header><div class="bar"><a class="home" href="' +
     escape(alfredHome) + '">' + icon('home') + 'Home</a><a class="brand" href="' + href('today') +
-    '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme"></button>' +
+    '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme">' + icon('sun') + '</button>' +
     // Audit item 36: while loading, hold the sign-out spot so the toolbar doesn't jump.
     (signedIn === 'loading' ? '<span class="auth-pending" aria-hidden="true">Sign out</span>' : signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
     subNav(url, active, sub) + '<div class="frame">' +

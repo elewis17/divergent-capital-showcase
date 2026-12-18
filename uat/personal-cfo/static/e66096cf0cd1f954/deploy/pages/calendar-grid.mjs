@@ -3,7 +3,7 @@
 // ledger. "Expected" rows are only repeats of something that posted in at least two of the
 // last three months, placed on the day it last posted. They are estimates and say so.
 import { formatMoney } from '../../src/format.mjs';
-import { tagFor } from '../../src/money.mjs';
+import { HOUSEHOLD, tagFor } from '../../src/money.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const monthOf = date => String(date).slice(0, 7);
@@ -21,7 +21,9 @@ const pad = n => String(n).padStart(2, '0');
 export function calendarItems(data, month, today) {
   const rows = (data?.ledger?.rows ?? []).filter(r => /^\d{4}-\d\d-\d\d/.test(r.date ?? '') && Number.isFinite(Number(r.value)))
     .filter(r => tagFor(r, data).source !== 'move');
-  const item = (r, expected = false, date = r.date.slice(0, 10)) => ({ date, label: r.description || r.category || 'Unnamed', amount: -Number(r.value), expected });
+  // Muse finding #266-6: rental rows name their property, so two rentals' mortgages don't look doubled.
+  const where = r => { const b = tagFor(r, data).budget; return b && b !== HOUSEHOLD ? ' · ' + b : ''; };
+  const item = (r, expected = false, date = r.date.slice(0, 10)) => ({ date, label: (r.description || r.category || 'Unnamed') + where(r), amount: -Number(r.value), expected, key: key(r.description) + where(r) });
   const posted = rows.filter(r => monthOf(r.date) === month).map(r => item(r));
   const expected = [];
   if (today && month >= monthOf(today)) {
@@ -45,7 +47,7 @@ export function calendarItems(data, month, today) {
         const day = Math.min(Number(r.date.slice(8, 10)), daysIn(month));
         const date = month + '-' + pad(day);
         if (date < today) continue;
-        if (posted.some(p => key(p.label) === k && Math.abs(Number(p.date.slice(8, 10)) - day) <= 3)) continue;
+        if (posted.some(p => p.key === key(r.description) + where(r) && Math.abs(Number(p.date.slice(8, 10)) - day) <= 3)) continue;
         expected.push(item(r, true, date));
       }
     }
@@ -74,12 +76,13 @@ export function calendarGrid(data, { month, today, url }) {
       : '<span class="' + cls + '" aria-label="' + escape(label) + '">' + inner + '</span>';
   });
   const shown = v => Math.round(v * 100) === 0 ? '$0 · verified none' : formatMoney(v);
-  const sum = test => items.filter(test).reduce((s, x) => s + x.amount, 0);
+  // Muse finding #266-5: totals add the amounts as listed (whole dollars), so they always match.
+  const sum = test => items.filter(test).reduce((s, x) => s + Math.round(x.amount), 0);
   const totals = !hasRows ? '' : '<div class="cal-totals"><div><span>Money in</span><b>' + escape(shown(sum(x => !x.expected && x.amount > 0))) + '</b></div>' +
     '<div><span>Money out</span><b>' + escape(shown(-sum(x => !x.expected && x.amount < 0))) + '</b></div>' +
     (items.some(x => x.expected) ? '<div><span>Expected net, rest of month</span><b>' + escape(formatMoney(sum(x => x.expected))) + '</b></div>' : '') + '</div>';
   const nav = '<div class="cal-head"><a href="' + url('/calendar?m=' + shift(view, -1)) + '" aria-label="Previous month">‹</a><h2>' + escape(longMonth(view)) +
-    '</h2>' + (view < shift(current, 1) ? '<a href="' + url('/calendar?m=' + shift(view, 1)) + '" aria-label="Next month">›</a>' : '<span></span>') + '</div>';
+    '</h2>' + (view < shift(current, 12) ? '<a href="' + url('/calendar?m=' + shift(view, 1)) + '" aria-label="Next month">›</a>' : '<span></span>') + '</div>';
   const agenda = [...byDay.entries()].map(([date, list]) => '<section class="cal-agenda-day" id="d-' + date + '"><h3>' + escape(dayLabel(date)) + (date === today ? ' · Today' : '') + '</h3><ul>' +
     list.map(x => '<li class="' + (x.amount > 0 ? 'in' : 'out') + (x.expected ? ' expected' : '') + '"><span>' + escape(x.label) + (x.expected ? ' <em>Expected</em>' : '') + '</span><b>' +
       escape((x.amount > 0 ? '+' : '') + formatMoney(x.amount)) + '</b></li>').join('') + '</ul></section>').join('');

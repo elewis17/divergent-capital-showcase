@@ -49,7 +49,20 @@ export function sampleLedger(sample, data) {
     rule(4, 'Groceries', 'Groceries'), rule(5, 'Dining', 'Dining & Drinks'), rule(6, 'Utilities', 'Bills & Utilities'),
     rule(7, 'Housing', 'Housing'), rule(8, 'W-2', 'Paychecks'), rule(9, 'Brokerage contribution', 'Internal Transfers')];
   const budgetGroups = { 'Rental income': property, Mortgage: property, 'Management and HOA': property };
-  return { ...data, ledger: { ...data.ledger, rows, rocketRules, budgetGroups, sample: true } };
+  // Muse findings #250-3 and #266-6: the sample has one mortgage and one management fee per
+  // rental on the same day. The second of each pair belongs to the second rental, not a repeat.
+  const second = (data.propertyCashPlans ?? [])[1]?.name;
+  const categoryOverrides = {};
+  if (second) {
+    const seen = new Set();
+    for (const r of rows) {
+      const k = r.date + '|' + r.description;
+      if (seen.has(k) && /^(Mortgage|Management and HOA|Rent)$/.test(r.description))
+        categoryOverrides[rowKey(r)] = { category: r.description === 'Rent' ? 'Rental income' : r.description, budget: second };
+      seen.add(k);
+    }
+  }
+  return { ...data, ledger: { ...data.ledger, rows, rocketRules, budgetGroups, categoryOverrides: { ...data.ledger?.categoryOverrides, ...categoryOverrides }, sample: true } };
 }
 
 const today = (data, sample) => sample ? sample.history.at(-1)[0] : data.flow?.today ?? new Intl.DateTimeFormat('sv-SE', { timeZone: 'America/New_York' }).format(new Date());
