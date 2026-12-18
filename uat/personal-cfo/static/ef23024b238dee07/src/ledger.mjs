@@ -1,3 +1,4 @@
+import {pairRows} from './bank-match.mjs';
 // Rocket Money exports use positive expenses. Keep classification, posted amounts, and the
 // merchant name and Rocket Money category for reconciliation and budget rules (#181).
 export function parseExport(text) {
@@ -251,14 +252,27 @@ export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconne
   });
   const key=r=>JSON.stringify([r.name,r.date,Math.round(r.value*100)]);
   const imports=new Set(rows.map(key));
-  const counts={added:0,changed:0,removed:0,overlap:0};
+  const counts={added:0,changed:0,removed:0,overlap:0,matched:0,held:0};
   let excluded=0;
+  // New bank rows already recorded elsewhere (Rocket Money, statements) are skipped, the same
+  // way the preview labels them. Anything that could match more than one entry stops (#278).
+  const matched=new Set(),held=new Set();
+  const recorded=rows.filter(r=>r.source!=='Plaid'&&!r.archived);
+  const incoming=feed.rows.filter(r=>accounts.has(r.account)&&!prior.has(r.id)&&!(through&&r.date<=through)&&Number.isFinite(r.value));
+  for(const name of new Set(incoming.map(r=>accounts.get(r.account)))){
+    const mine=incoming.filter(r=>accounts.get(r.account)===name);
+    const {pairs,held:maybe}=pairRows(mine,recorded.filter(r=>r.name===name));
+    for(const r of pairs.keys())matched.add(r.id);
+    for(const r of maybe.keys())held.add(r.id);
+  }
   for(const r of feed.rows){
     const name=accounts.get(r.account);
     if(!name||!r.id||seen.has(r.id)||!Number.isFinite(r.value))throw Error('Invalid bank update.');
     seen.add(r.id);
     if(through&&r.date<=through){excluded++;continue;}
     if(archived.has(r.id))throw Error('Historical posting identity conflict.');
+    if(matched.has(r.id)){counts.matched++;continue;}
+    if(held.has(r.id)){counts.held++;continue;}
     const next={name,account:r.account,date:r.date,id:r.id,source:'Plaid',value:r.value,kind:r.kind==='move'?'move':'review'};
     const i=prior.get(r.id),before=old[i];
     const same=before&&before.account===next.account&&key(before)===key(next)&&before.kind===next.kind;
@@ -269,6 +283,7 @@ export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconne
     copy(next,same?i:null);
   }
   for(const id of prior.keys())if(!seen.has(id))counts.removed++;
+  if(counts.held)throw Error(counts.held+(counts.held===1?' bank row could':' bank rows could')+' match more than one recorded entry. Review them in the preview before approving.');
   if(counts.overlap)throw Error('Possible duplicate statement activity. Resolve overlap before approval.');
   if(!feed.accounts.length||(!feed.rows.length&&(prior.size||reconnect)))throw Error('Empty response. Check the connection first.');
   const history=[...(previous.history??[]),{...snapshot,at:new Date().toISOString(),count:rows.length,

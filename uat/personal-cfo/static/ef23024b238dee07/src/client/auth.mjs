@@ -57,14 +57,22 @@ export function createAuth({ supabaseUrl, anonKey, prefix, base, origin = global
   return {
     callback,
 
-    async startSignIn(returnTo = base) {
+    // Does the slow crypto ahead of time and returns a plain function, so the caller can open
+    // Google straight from a tap. iPhone Safari blocks tabs opened after an await (#176).
+    async prepareSignIn(returnTo = base) {
       const verifier = base64url(crypto.getRandomValues(new Uint8Array(32)));
       const challenge = base64url(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(verifier)));
-      write(verifierKey, verifier);
-      write(returnKey, safeReturn(returnTo));
       const url = api('/auth/v1/authorize');
       url.search = new URLSearchParams({ provider: 'google', redirect_to: callback, code_challenge: challenge, code_challenge_method: 's256' });
-      navigate(url.href);
+      return () => {
+        write(verifierKey, verifier);
+        write(returnKey, safeReturn(returnTo));
+        navigate(url.href);
+      };
+    },
+
+    async startSignIn(returnTo = base) {
+      (await this.prepareSignIn(returnTo))();
     },
 
     // Returns the in-app path to continue to, or null if the sign-in didn't complete.
