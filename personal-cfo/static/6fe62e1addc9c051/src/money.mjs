@@ -9,6 +9,7 @@
 // Sign convention follows the Rocket Money export: positive is money out.
 
 import { merchantKey, rowKey } from './merchant-rules.mjs';
+import { countedSpending } from './engine.mjs';
 
 export const HOUSEHOLD = 'Household';
 export const BUSINESS = 'Business';
@@ -154,7 +155,7 @@ export function periodRange(period, today) {
 // lines are left out (business shows in Budget). Untagged spending stays visible as "Needs tag".
 export function spendingSummary(data, rows, { from, to }) {
   const lines = new Map(), largest = [];
-  let total = 0, untagged = 0, transfers = 0, business = 0;
+  let total = 0, untagged = 0, transfers = 0, business = 0, out = 0, refunds = 0;
   const inPeriod = taggedRows(data, rows).filter(({ row }) => row.date >= from && row.date <= to && row.kind !== 'balance');
   // Money in only nets against a category that also has spending (a refund). Pay and other
   // income never count as negative spending.
@@ -169,11 +170,12 @@ export function spendingSummary(data, rows, { from, to }) {
     if (!tag.category) untagged += amount;
     lines.set(name, (lines.get(name) ?? 0) + amount);
     total += amount;
+    if (amount > 0) out += amount; else refunds -= amount;
     if (amount > 0) largest.push({ description: row.description || 'Unnamed', amount, date: row.date });
   }
   const sorted = [...lines].filter(([, v]) => cents(v) > 0).sort((a, b) => b[1] - a[1])
     .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : null }));
-  return { total, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
+  return { total, out, refunds, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
 }
 
 // ---------- Budget (the monthly plan, business first) ----------
@@ -202,7 +204,8 @@ export function businessPlan(position) {
 export function householdPlan(data, position) {
   const chosen = data?.ledger?.billBudgets;
   const isBill = name => Array.isArray(chosen) ? chosen.includes(name) : /bills?\b.*utilit|utilit/i.test(name);
-  const lines = (data?.spending ?? []).filter(s => s.review !== 'excluded' && Number.isFinite(s.amount));
+  // Same rows the forecast counts (audit item 17), so the Budget total can't drift from Forecast.
+  const lines = countedSpending(data?.spending).filter(s => Number.isFinite(s.amount));
   const bills = lines.filter(s => isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
   const spending = lines.filter(s => !isBill(s.name)).map(s => ({ name: s.name, amount: s.amount }));
   const listed = sum(bills, 'amount') + sum(spending, 'amount');
@@ -216,7 +219,8 @@ export function householdPlan(data, position) {
 
 export const accountPurpose = {
   Personal: 'Paycheck hub · personal spending',
-  Expense: 'Credit card · utilities',
+  // Audit item 13: Expense is a checking account that pays the card and utilities, not the card itself.
+  Expense: 'Checking · pays the credit card and utilities',
   Travel: 'Travel fund',
   'Financial Freedom': 'House payoff'
 };
@@ -259,8 +263,10 @@ export function balanceSheet(records, sample) {
   return {
     assets: [{ label: 'Cash', value: cash }, { label: 'Investments', value: investments }, { label: 'Properties', value: properties, sub: 'Equity, net of mortgages' }],
     liabilities: [{ label: 'Mortgages', value: null, sub: 'Counted inside property equity', counted: true },
-      { label: 'Cards', value: null, sub: 'Paid monthly · not in Master Data, so not in net worth' }],
-    netWorth: total([cash, investments, properties])
+      { label: 'Cards', value: null, sub: 'Balance not recorded · not subtracted, so net worth is partial' }],
+    netWorth: total([cash, investments, properties]),
+    // Audit item 4: an unknown liability is not zero, so the total is partial, never firm.
+    partial: true, unknown: ['card balances']
   };
 }
 
@@ -285,8 +291,24 @@ export function statements(data, position) {
   ];
   if (known(position?.contribution) > 0) transfers.push({ key: 'invest', label: 'To investments', value: position.contribution });
   if (known(data?.flow?.travel) > 0) transfers.push({ key: 'travel', label: 'To the travel fund', value: data.flow.travel });
-  const moved = transfers.filter(t => !(t.nets && t.value == null)).map(t => t.value);
   const operating = business && surplus != null ? business.profit + surplus : null;
-  const out = total(moved);
-  return { business, home, pay, spent, surplus, costs, transfers, operating, netChange: operating == null || out == null ? null : operating - out };
+  // Audit item 5: cash pools. A transfer leaves one pool and lands in another, so it changes the
+  // pools but never the total. Sweeps only happen in a sweep month (Mar, Jun, Sep, Dec).
+  const value = key => transfers.find(t => t.key === key)?.value;
+  const toFreedom = value('freedom'), sweeps = value('sweeps'), invest = value('invest') ?? 0, travel = value('travel') ?? 0;
+  const sweepMonth = (position?.rentals ?? []).some(r => r.quarter) || (known(sweeps) ?? 0) > 0;
+  const rentalProfit = business ? business.profit - business.distributions - (business.basement ?? 0) : null;
+  const pools = [
+    { key: 'household', label: 'Household checking', sub: 'Personal + Expense · paychecks and distributions in; bills, spending and transfers out',
+      value: surplus == null || toFreedom == null ? null : surplus + (business?.distributions ?? 0) - toFreedom - travel - invest },
+    { key: 'rental', label: 'Rental checking', sub: sweepMonth ? 'Rental profit less this quarter\'s sweep' : 'Rental profit · no sweep this month',
+      value: rentalProfit == null || sweeps == null ? null : rentalProfit - sweeps },
+    { key: 'freedom', label: 'Financial Freedom', sub: 'Transfers, sweeps and basement rent in',
+      value: toFreedom == null || sweeps == null || (data?.flow && basement == null) ? null : toFreedom + sweeps + (data?.flow ? basement : 0) }
+  ];
+  if (travel > 0) pools.push({ key: 'travel', label: 'Travel fund', sub: 'Monthly transfer in', value: travel });
+  // Money that leaves cash for investment accounts is the only transfer that lowers total cash.
+  const netChange = operating == null ? null : operating - invest;
+  return { business, home, pay, spent, surplus, costs, transfers, operating, pools, sweepMonth, rentalProfit, netChange,
+    poolTotal: total(pools.map(p => p.value)) };
 }

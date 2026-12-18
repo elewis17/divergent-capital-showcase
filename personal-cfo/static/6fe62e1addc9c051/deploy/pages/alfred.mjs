@@ -1,11 +1,15 @@
+import { calendarGrid } from './calendar-grid.mjs';
+import { COVERAGE_DEFINITION, calendarEvents, coverageFacts, coverageLabel } from '../../src/plan-facts.mjs';
 import { datedPosition, cashSplit, evaluate, monthLabel, sweepTransfers } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { masterDataTotals } from '../../src/master-data.mjs';
 import { alfredHome } from '../../src/environment.mjs';
+import { dedupeReview } from '../../src/views.mjs';
 import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
-import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
+import { answerWithMeta, classifyQuestions, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
 import { pageUrl, subnav } from './routes.mjs';
+import { planScreen } from './plan-screens.mjs';
 import { accountsScreen, budgetScreen, safeScreen, sampleLedger, statementsScreen, spendingScreen, transactionsScreen } from './money-screens.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
@@ -57,28 +61,6 @@ function trend(history) {
 }
 
 
-function independenceBrief({ data, baseline, alternatives, sample, url }) {
-  const { status, title, basis, first, constraint, decision } = independenceFacts(data, { baseline, alternatives });
-
-  return '<section class="fi-brief" aria-labelledby="fi-title"><header class="fi-head"><h2 id="fi-title">Financial independence</h2>' +
-    (sample ? '<p class="sub">Fictional forecast inputs · Separate from the example cash calendar</p>' : '') +
-    '</header><div class="fi-readings"><div class="fi-date"><p class="sub">' + escape(basis) + '</p>' +
-    '<p class="fi-value' + (status === 'Ready' ? '' : ' warning') + '">' + escape(title) + '</p>' +
-    (first ? '<p class="copy">First 100% coverage in this scenario · ' +
-      escape(first) + '</p>' : '') + '</div>' +
-    '<div><h3>What determines the date</h3><p>' + escape(constraint) + '</p></div>' +
-    '<div><h3>What could move it</h3>' + (decision ? '<p><strong>' + escape(decision.name) + '</strong></p>' +
-      '<p class="copy">' + escape(decision.date + ' · ' + decision.impact) + '</p>' :
-      '<p class="copy">' + (status === 'Ready' ? 'No costed decision improves this forecast.' :
-        'Decision ranking is pending verification.') + '</p>') + '</div></div>' +
-    '<details><summary>How long the income must last ' + icon('down') + '</summary>' +
-    '<p>From the candidate month, employment income stops. The model tests spending, liquidity, required reserves and commitments every month through the end of the forecast.</p></details>' +
-    '<div class="fi-links"><a href="' + url('/forecast') + '">Full forecast ' + icon('next') +
-    '</a><a href="' + (decision ? url('/decisions?type=' + decision.type) : url('/decisions')) + '">Decision Lab ' + icon('next') +
-    '</a><a href="' + url('/decisions/payoff') + '">Mortgage payoff ' + icon('next') +
-    '</a>' + (status !== 'Ready' ? '<a href="' + url('/confidence') + '">Data confidence ' + icon('next') + '</a>' : '') +
-    '</div></section>';
-}
 
 function monthlyWindow(data, baseline, now = new Date()) {
   const current = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
@@ -113,40 +95,42 @@ export function monthlyCalendar(data, baseline, url, now) {
   const heading = data.flow && data.flow.asset==null ? 'Emergency reserve · Unrecorded. Review the emergency balance to calculate the gap.' : data.flow?.partial?'Mid-month statements need remaining transactions before forecasting':low ? 'First projected reserve shortfall · ' + formatMonth(monthLabel(data.asOf, low.month))
     : complete ? 'No month-end reserve shortfall in this period' : 'Monthly forecast pending';
   const schedule=data.flow?fundingEstimate(data,baseline)?.schedule:null;
+  const events = calendarEvents(data, rows);
+  const eventList = list => list.map(e => '<li>' + escape(e.label) + (Number.isFinite(e.amount) ? ' · ' + formatMoney(Math.abs(e.amount)) : '') + '</li>').join('');
+  // Audit item 19: a flow with nothing scheduled says so; an unknown never shows as $0.
+  const none = v => v == null ? null : Math.abs(v) < 0.005 ? 'None scheduled' : v;
   const details = rows.map(r => {
     const fund=schedule?.find(item=>item.month===r.month);
-    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['Take-home pay',r.w2],['Expense transfer · internal',data.flow.expense],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['Distributions',data.flow.missingDistribution?null:r.investmentCash],['Draws',r.draw],['Spending',-r.spending],['Contributions',-r.contribution],['Obligations',-r.obligations],['Sale',r.saleProceeds],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
+    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['+ Take-home pay · W-2 only',r.w2],['Personal → Expense · internal, not added',data.flow.expense==null?null:'Moves '+formatMoney(data.flow.expense)+' · nets to $0'],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['+ Distributions · brokerage, separate from pay',data.flow.missingDistribution?null:r.investmentCash],['Draws',none(r.draw)],['Spending',-r.spending],['Contributions',none(-r.contribution)],['Obligations',none(-r.obligations)],['Sale',none(r.saleProceeds)],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',data.flow.asset==null?'Not recorded':r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
       ['Net rentals', r.rentalCash], ['Distributions', r.investmentCash], ['Draws', r.draw],
       ['Sale proceeds', r.saleProceeds], ['Spending including debt', -r.spending],
       ['Obligations', -r.obligations], ['Contributions', -r.contribution], ['Payoff savings transfer', -r.payoffTransfer], ['Closing cash', r.cash],
       ['Cash needed for reserves', r.reservedCash], ['After reserves', r.cash - r.reservedCash]];
     return '<details><summary><span>' + escape(formatMonth(monthLabel(data.asOf, r.month))) +
       ((data.flow?data.flow.asset!=null&&r.afterReserves!=null&&Math.round(r.afterReserves*100)<0:Math.round(r.cash * 100) < Math.round(r.reservedCash * 100)) ? ' · Shortfall' : '') + '</span><strong>' + formatMoney(data.flow?r.afterReserves:r.cash) +
-      '</strong></summary><dl>' + entries.map(([label, value]) => '<div><dt>' + label +
+      '</strong></summary>' + (events.has(r.month) ? '<ul class="cal-events">' + eventList(events.get(r.month)) + '</ul>' : '') + '<dl>' + entries.map(([label, value]) => '<div><dt>' + label +
       '</dt><dd>' + (typeof value==='string'?escape(value):formatMoney(value)) + '</dd></div>').join('') + '</dl></details>';
   });
-  const body=data.flow?details.slice(0,12).join('')+'<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>':details.join('');
-  return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2><p>' + escape(heading) +
+  // Audit item 19: when months 13–60 can't be projected, say why once instead of 48 "Pending" rows.
+  const later=rows.slice(12);
+  const why=[later.some(r=>r.opening?.cash==null)&&'the opening Personal + Expense balance',data.flow?.asset==null&&'the emergency balance'].filter(Boolean);
+  const body=data.flow?details.slice(0,12).join('')+(later.length&&later.every(r=>r.afterReserves==null)?
+    '<details><summary>Months 13–60 · not projected yet</summary><p class="extra">Month-end cash for these months needs '+escape(why.join(' and ')||'reconciled opening balances')+'. Each month still has its known flows (pay, spending, transfers, sweeps) in the forecast; only the balances are unknown, and none of them is counted as $0.</p></details>':
+    '<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>'):details.join('');
+  const upcoming = [...events.entries()].sort(([a], [b]) => a - b).slice(0, 6);
+  const eventsCard = '<div class="cal-upcoming"><h3>Dated events</h3>' + (upcoming.length ? '<ul class="cal-events">' + upcoming.map(([month, list]) =>
+    '<li><b>' + escape(formatMonth(monthLabel(data.asOf, month))) + '</b><ul>' + eventList(list) + '</ul></li>').join('') + '</ul>'
+    : '<p class="extra">No dated events are recorded for these months. Add known events in Settings.</p>') + '</div>';
+  return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2>' + eventsCard + '<p>' + escape(heading) +
     '</p><p class="extra">' + (baseline.provisional ? 'Provisional · ' : '') +
-    'Month-end checking less required household holdback. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
+    'Month-end checking less required household holdback. Take-home pay and distributions are two different inflows, the same two Statements shows, so neither is counted twice. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
     body + '</section>';
 }
 
+// Plan (wireframe 3.8): coverage bridge, payoff card, sweeps. The month-by-month view lives on
+// Calendar only, so Plan no longer repeats it (audit item 9).
 function planView(data, forecastResult, sample, url) {
-  const { baseline } = forecastResult;
-  const independence = independenceBrief({ data, ...forecastResult, sample, url });
-  const forecast = '<div class="shortcuts">' +
-    row('Adjust the plan','Spending, income and reserve inputs','',url('/inputs')) +
-    (baseline.confidence.status==='Ready' ? row('Data Confidence','Check assumptions and missing records','',url('/confidence')) : '') +
-    row('Master Data','Review recorded values','',url('/master-data')) + '</div>';
-  const current = data.flow?datedPosition(data,baseline):baseline.current;
-  if (!sample) return independence + '<div class="columns"><section class="rail"><h2>Household plan</h2><p class="copy">Forecast · monthly spending</p><div class="sum">' +
-    formatMoney(current?.normalizedSpending) + '</div>' + forecast +
-    '</section>' + monthlyCalendar(data, baseline, url) + '</div>';
-  return independence + '<div class="columns"><section class="rail"><h2>Checking forecast</h2>' +
-    '<div class="segments" role="group" aria-label="Savings transfer"><button type="button" data-protect="no" aria-pressed="true">As scheduled</button><button type="button" data-protect="yes" aria-pressed="false">Keep the floor</button></div>' +
-    '<label class="toggle"><input data-late type="checkbox"> Dividend arrives late</label><div class="result" data-result aria-live="polite"></div>' +
-    forecast + '</section><section class="book"><h2>Coming up</h2><p class="copy">Fictional scheduled movements · ' + cardDueNote + '</p><dl data-calendar></dl></section></div>' + monthlyCalendar(data, baseline, url);
+  return planScreen({ data, baseline: forecastResult.baseline, url });
 }
 
 // Today (wireframe 3.1): coverage ring, net worth, one Needs Attention card, quiet links.
@@ -182,12 +166,11 @@ export function coverageRing(coverage) {
 }
 
 function coverageCard(data, baseline, url) {
-  const r = datedPosition(data, baseline);
-  const known = Number.isFinite(r?.coverage);
-  const month = r ? ' (' + formatMonth(monthLabel(data.asOf, r.month)) + ')' : '';
-  const sentence = known ? 'Rentals and investments cover ' + formatPercent(r.coverage) + ' of monthly spending without paychecks' + month + '.' +
-    (baseline.provisional || data.rentalStart ? ' Provisional.' : '') : 'Coverage is unknown. Check spending and rental inputs.';
-  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(r?.coverage) +
+  const facts = coverageFacts(data, baseline);
+  const month = facts ? ' (' + formatMonth(monthLabel(data.asOf, facts.month)) + ')' : '';
+  const sentence = facts?.coverage != null ? 'Coverage ' + coverageLabel(facts, formatPercent) + month + '. ' + COVERAGE_DEFINITION +
+    (facts.provisional || data.rentalStart ? ' Provisional.' : '') : 'Coverage is unknown. Check spending and rental inputs.';
+  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(facts?.coverage) +
     '<p class="copy">' + escape(sentence) + '</p><a class="flow-link" href="' + url('/money-flow') + '">See Money Flow →</a></section>';
 }
 
@@ -196,11 +179,13 @@ function netWorthCard(records, sample) {
     const wealth = sample.history.at(-1)[1];
     return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Year to date</small></div>' +
       '<div class="sum">' + moneyCents(wealth) + '</div><div class="change"><span class="gain">' + icon('arrow') +
-      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample</small></div>' + trend(sample.history) + '</section>';
+      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample · card balance subtracted</small></div>' + trend(sample.history) + '</section>';
   }
   const total = records?.sections ? masterDataTotals(records).estimatedNetWorth : null;
-  return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Estimate · Master Data</small></div>' +
+  // Card balances aren't in Master Data, so a known total is still partial (audit item 4).
+  return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>' + (total == null ? 'Estimate · Master Data' : 'Partial · Master Data') + '</small></div>' +
     '<div class="sum">' + (total == null ? 'Unknown' : formatMoney(total)) + '</div>' +
+    (total == null ? '' : '<p class="extra m-partial">Card balances not recorded, so not subtracted.</p>') +
     '<p class="extra">Saved assets and property equity. The year-to-date chart is pending a reconciled balance history.</p></section>';
 }
 
@@ -220,9 +205,15 @@ function attentionItems(data, baseline, sample, url, now) {
     if (gap) add('A ' + moneyCents(gap) + ' gap before payday', 'Projected low ' + formatScheduleDay(low.date) + ', below the sample floor', 'Review', '/calendar');
     const review = sample.december.filter(entry => entry.review).length;
     if (review) add(review + (review === 1 ? ' transaction' : ' transactions') + ' to review', 'Fictional sample activity', 'Review', '/?tab=money');
+    // Muse finding #261-2: the Settings review count shows in the sample too.
+    const inputs = reviewCount(data, baseline);
+    if (inputs) add(inputs + (inputs === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
     return items;
   }
   const flow = data.flow, current = flow ? datedPosition(data, baseline) : null;
+  // Audit item 34: things that make every number less certain come first, then the review count.
+  if (!(data.ledger?.rows ?? []).some(r => r.kind !== 'balance')) add('No transactions imported', 'Spending actuals and tagging are unknown until a bank or Rocket Money import', 'Fix', '/inputs#ledger');
+  if (data.rentalStatus === 'stale') add('DealStack snapshot is stale', 'Property figures may be out of date', 'Review', '/inputs#dealstack');
   if (flow && flow.asset == null) add('Emergency reserve unrecorded', 'Record the balance so the gap can be worked out', 'Fix', '/inputs#reserves');
   else {
     const { low, complete } = monthlyWindow(data, baseline, now);
@@ -245,7 +236,15 @@ function attentionItems(data, baseline, sample, url, now) {
     add('Spending plan changed', 'Compared with the last review', formatMoney(current.normalizedSpending - old.spending), '/inputs#ledger');
   const planned = transfers.filter(t => t.status !== 'due' && t.status !== 'done');
   if (planned.length) add(planned.length + (planned.length === 1 ? ' planned transfer' : ' planned transfers') + ' this quarter', 'Quarterly sweeps to Financial Freedom', 'Review', '/decisions/payoff');
+  const review = reviewCount(data, baseline);
+  if (review) add(review + (review === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
   return items;
+}
+
+// The same count Settings shows in "Needs review", so the two screens agree.
+export function reviewCount(data, baseline) {
+  const pending = (data.spending ?? []).filter(row => row.review === 'pending').length;
+  return pending + dedupeReview((baseline?.confidence?.issues ?? []).filter(i => !i.estimated)).length;
 }
 
 export function needsAttention(data, baseline, sample, url, now) {
@@ -253,6 +252,8 @@ export function needsAttention(data, baseline, sample, url, now) {
   const shown = items.slice(0, 2), more = items.slice(2);
   const line = ([label, detail, value, path]) => row(label, detail, value, url(path));
   return '<section class="today-card attention" id="needs-attention"><h2 class="eyebrow">Needs attention</h2>' +
+    (items.length > 2 ? '<p class="copy attention-why">Top 2 of ' + items.length + ', most urgent first. The rest are under "more".</p>'
+      : items.length ? '<p class="copy attention-why">' + (items.length === 1 ? '1 item' : 'Both items') + ', most urgent first.</p>' : '') +
     (items.length ? '' : '<p class="copy">Nothing needs your attention right now.</p>') + shown.map(line).join('') +
     row('Cash left after reserves', 'Before upcoming bills', cashLeft(data, baseline), url('/inputs#cash')) +
     (more.length ? '<details class="more"><summary>' + more.length + ' more</summary>' + more.map(line).join('') + '</details>' : '') + '</section>';
@@ -276,6 +277,15 @@ const screens = {
 };
 
 // The Money screens read one ledger: the household's own, or the fictional sample in UAT.
+// Muse finding #266-2: the fictional sample only has December, so the calendar can't show what
+// repeats. For the calendar only, the sample's recurring rows are repeated in the two months before.
+export function sampleHistory(ledger) {
+  const rows = ledger?.ledger?.rows ?? [];
+  const back = (date, n) => { const d = new Date(date + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 10); };
+  const recurring = rows.filter(r => r.kind !== 'review' && !String(r.id).startsWith('sample-hist'));
+  const extra = [1, 2].flatMap(n => recurring.map(r => ({ ...r, id: 'sample-hist' + n + '-' + r.id, date: back(r.date, n) })));
+  return { ...ledger, ledger: { ...ledger.ledger, rows: [...extra, ...rows] } };
+}
 export const moneyData = (data, sample) => sample ? sampleLedger(sample, data) : data;
 
 export function alfredReview({ base, tab, screen, params, stub, data, sample, signedIn }) {
@@ -305,7 +315,9 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
   const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : 'Your household') + '</span></div>';
   const ledger = moneyData(data, sample);
   const baseline = () => evaluate(data).baseline;
-  const body = screen === 'calendar' ? monthlyCalendar(data, baseline(), url) :
+  const body = screen === 'calendar' ? calendarGrid(sample ? sampleHistory(ledger) : ledger, { month: params?.get('m'), today: data.flow?.today ?? new Date().toISOString().slice(0, 10), url }) +
+      // Muse finding #266-1: the 60-month forecast is open under the grid, not tucked away.
+      '<details class="cal-forecast" open><summary>Month by month · cash forecast</summary><p class="extra">The grid above shows posted transactions. The forecast below shows month-end balances, which stay pending until opening balances are recorded.</p>' + monthlyCalendar(data, baseline(), url) + '</details>' :
     screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
     screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
     screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
@@ -314,7 +326,7 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
     '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
     escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
     links.map(([label, path]) => row(label, 'Where this lives today', '', url(path))).join('') + '</div></section>';
-  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money">' + body + '</div>' });
+  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money' + (screen === 'transactions' || screen === 'calendar' ? ' one-col' : '') + '">' + body + '</div>' });
 }
 
 // Pinned under the toolbar on Money and Plan screens only (builder package §4).
@@ -325,13 +337,22 @@ function subNav(url, active, sub) {
     '<a href="' + escape(url(path)) + '"' + (key === sub ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div></div>';
 }
 
+// Audit item 36: the static page shows the same shell (toolbar, theme, sub-tabs, nav) while data
+// loads, so nothing flashes bare. Only the content area says it's loading.
+export function loadingShell({ base, path, title, placement }) {
+  const [active, sub] = placement[path] ?? (path === '/' ? ['today'] : ['plan']);
+  const html = alfredShell({ base, active, sub, signedIn: 'loading', content: '<h1>' + escape(title) + '</h1><p role="status">Loading ' + escape(title) + '…</p><div class="placeholder" aria-hidden="true"></div><noscript>Personal CFO requires JavaScript.</noscript>' });
+  return html.replace('<main id="main">', '<main id="main" class="loading" data-route="' + escape(path) + '">');
+}
+
 export function alfredShell({base,active,sub,signedIn,sample,content=''}) {
   const url = path => pageUrl(base, path);
   const href = key => url('/?tab=' + key);
   const start = symbols + '<a class="skip" href="#main">Skip to briefing</a><header><div class="bar"><a class="home" href="' +
     escape(alfredHome) + '">' + icon('home') + 'Home</a><a class="brand" href="' + href('today') +
-    '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme"></button>' +
-    (signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
+    '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme">' + icon('sun') + '</button>' +
+    // Audit item 36: while loading, hold the sign-out spot so the toolbar doesn't jump.
+    (signedIn === 'loading' ? '<span class="auth-pending" aria-hidden="true">Sign out</span>' : signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
     subNav(url, active, sub) + '<div class="frame">' +
     '<nav aria-label="Personal CFO">' + Object.entries(tabs).map(([key, [text, svg]]) => '<a href="' + href(key) + '"' +
     (key === active ? ' aria-current="page"' : '') + '>' + icon(svg) + text + '</a>').join('') +
@@ -359,13 +380,9 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
     element.textContent = value;
     return element;
   };
-  function answer(topic) {
-    // Reuse the records the authenticated router has already loaded. No external
-    // search, model call, browser storage, or additional data access is needed.
-    if (topic && topic !== 'cash') forecast ??= evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}));
-    const result = answerAlfred(topic, { data, forecast, records: sample ? null : stub.masterData(),
-      fictional: Boolean(sample), url, sample });
-    output.replaceChildren(node('h3', result.title));
+  function render(result, multi) {
+    output.append(node(multi ? 'h3' : 'h3', result.title));
+    // Audit item 24: same metadata on every answer: forecast, as-of month, destination.
     if (result.basis) {
       const basis = node('p', result.basis);
       basis.className = 'sub';
@@ -393,6 +410,19 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
       }
       output.append(sources);
     }
+  }
+  function answer(topics) {
+    // Reuse the records the authenticated router has already loaded. No external
+    // search, model call, browser storage, or additional data access is needed.
+    const list = (Array.isArray(topics) ? topics : [topics]);
+    if (list.some(t => t && t !== 'cash')) forecast ??= evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}));
+    const context = { data, forecast, records: sample ? null : stub.masterData(), fictional: Boolean(sample), url, sample };
+    output.replaceChildren();
+    if (!list.length || !list[0]) render(answerWithMeta(null, context), false);
+    else {
+      if (list.length > 1) output.append(node('p', 'Your question has ' + list.length + ' parts. Each is answered below.'));
+      for (const topic of list) render(answerWithMeta(topic, context), list.length > 1);
+    }
     const follow = node('button','Ask a follow-up');
     follow.type='button';
     follow.onclick=()=>{form.elements.question.focus();form.elements.question.select();};
@@ -401,7 +431,7 @@ function bindAlfredQuestions(document, { base, data, stub, sample }) {
   }
   form.addEventListener('submit', event => {
     event.preventDefault();
-    answer(classifyQuestion(form.elements.question.value));
+    answer(classifyQuestions(form.elements.question.value));
   });
   for (const button of dialog.querySelectorAll('[data-answer-topic]')) {
     button.onclick = () => answer(button.dataset.answerTopic);

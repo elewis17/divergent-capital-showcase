@@ -294,6 +294,18 @@ export function confidence(raw) {
   return { status: issues.some(i => i.missing) ? 'Not yet credible' : issues.length ? 'Needs verification' : 'Ready', issues };
 }
 function validMonth(v) { return typeof v === 'string' && /^\d{4}-(0[1-9]|1[0-2])$/.test(v); }
+
+// The owner's payoff target, from the owner's own plan first. A date saved by an earlier ledger
+// close or a Master Data row never overrides it; those come back in `others` so a screen can show
+// them as different dates to reconcile, never as the target (audit item 1).
+export function payoffTarget(data) {
+  const owner = [['Your payoff plan', data?.financialProfile?.payoff?.target], ['Your mortgage plan', data?.financialProfile?.mortgage?.targetMonth],
+    ['Master Data', data?.planningContext?.mortgageTarget]];
+  const found = owner.find(([, month]) => validMonth(month));
+  const others = [['Master Data target month', data?.planningContext?.mortgageTarget], ['First recorded estimate', data?.ledger?.originalTarget]]
+    .filter(([, month], i, all) => validMonth(month) && month !== found?.[1] && all.findIndex(([, m]) => m === month) === i);
+  return { month: found?.[1] ?? null, source: found?.[0] ?? null, others };
+}
 function nextMonth(v) {
   if (!validMonth(v)) return '';
   return new Date(Date.parse(v + '-01') + 32 * 86400000).toISOString().slice(0, 7) + '-01';
@@ -802,7 +814,7 @@ export function payoffBridge(data, baseline) {
   Object.assign(result, { principal, saved, annualYield, gap: Math.max(0,principal - saved) });
   // End-of-month deposits. First avoided instalment is the month after funding.
   if (saved >= principal) result.crossing = -1;
-  const target = data.financialProfile?.payoff?.target;
+  const target = payoffTarget(data).month;
   const index = key => Number(key.slice(0,4)) * 12 + Number(key.slice(5));
   const targetMonth = validMonth(target) ? index(target) - index(data.asOf) : null;
   if (targetMonth != null) result.target = target;
@@ -839,8 +851,7 @@ function funding(data,baseline,result){
   const principal=rows[start].opening.homeDebt;
   const annualYield=plan.annualYield??data.savingsYield;
   const growth=amount(annualYield)?monthFactor(annualYield)-1:0;
-  const candidates=[data.ledger?.originalTarget,data.financialProfile?.payoff?.target,data.financialProfile?.mortgage?.targetMonth,data.planningContext?.mortgageTarget];
-  const target=candidates.find(validMonth);
+  const target=payoffTarget(data).month;
   function path(extra=0,sweep=true,bonus=true,scenario=rows){
     let balance=saved+extra;
     const schedule=[];

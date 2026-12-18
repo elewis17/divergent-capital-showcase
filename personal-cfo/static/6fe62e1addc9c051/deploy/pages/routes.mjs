@@ -39,7 +39,7 @@ export const subnav = {
 // Which footer tab and sub-tab each detail route belongs to.
 export const placement = {
   '/cockpit': ['today'], '/transactions': ['money', 'transactions'], '/budget': ['money', 'budget'], '/spending': ['money', 'spending'],
-  '/safe': ['money', 'safe'], '/statements': ['money', 'statements'], '/money-flow': ['money', 'budget'],
+  '/safe': ['money', 'safe'], '/statements': ['money', 'statements'], '/money-flow': ['today'],
   '/calendar': ['plan', 'calendar'], '/forecast': ['plan', 'forecast'], '/decisions': ['plan', 'decisions'],
   '/decisions/preview': ['plan', 'decisions'], '/decisions/payoff': ['plan', 'plan'], '/inputs': ['plan', 'settings'],
   '/settings': ['plan', 'settings'], '/master-data': ['plan', 'settings'], '/confidence': ['plan', 'settings']

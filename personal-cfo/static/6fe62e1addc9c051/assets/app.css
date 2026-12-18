@@ -103,7 +103,7 @@ main { min-width: 0; padding: 0 16px calc(92px + env(safe-area-inset-bottom)); }
 .coverage-lead .chip { vertical-align: middle; }
 .ring { display: block; width: 134px; max-width: 100%; height: auto; }
 .ring-track { stroke: var(--track); }
-.ring-value { stroke: var(--accent); stroke-linecap: round; opacity: 1; }
+.ring-arc { stroke: var(--accent); stroke-linecap: round; opacity: 1; }
 .ring-number { fill: var(--text); font-size: 29px; font-weight: 800; letter-spacing: -.04em; }
 .ring-label { fill: var(--muted); font-size: 8px; letter-spacing: .13em; }
 .hero-section dl > div { padding-block: 0; }
@@ -314,3 +314,12 @@ main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
 .merchant-rule { display: grid; grid-template-columns: 1fr auto; gap: 8px; align-items: end; border-top: 1px solid var(--border); padding-block: 6px; }
 .merchant-rule-add { display: grid; gap: 8px; margin-block: 12px; }
 .merchant-rules .btn { min-height: 44px; }
+/* Audit item 28: rate hint under the input, and the Settings section links wrap on wide screens instead of hiding off the edge. */
+.rate-hint { display: block; margin-top: 4px; color: var(--dc-muted, var(--muted)); font-size: .82rem; font-weight: 400; }
+.fields label { overflow-wrap: anywhere; }
+@media (min-width: 700px) { body .section-index, body .frame .section-index { flex-wrap: wrap; white-space: normal; overflow-x: visible; row-gap: 4px; } }
+.glossary dl{margin:8px 0 0}.glossary dt{font-weight:600;margin-top:10px}.glossary dd{margin:2px 0 0;color:var(--dc-muted)}
+/* Muse finding #263-2: each definition sits right beside its term. */
+.glossary dl{display:grid;grid-template-columns:minmax(0,1fr);gap:2px 20px}
+.glossary dd{text-align:left;margin:0 0 8px}
+@media (min-width:700px){.glossary dl{grid-template-columns:minmax(160px,max-content) minmax(0,1fr);align-items:baseline}.glossary dt{margin:0}.glossary dd{margin:0}}

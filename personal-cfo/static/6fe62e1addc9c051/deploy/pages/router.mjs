@@ -96,16 +96,35 @@ function finishPage(){
   if(!main || gate) return;
   main.dataset.build=buildId;
   if (visitorDemo) {
-    const label = document.createElement('p');
-    label.className = 'label-note';
-    label.textContent = 'Demo · NovaByte, fictional gaming streamer · Changes stay in this tab';
+    // Audit item 38: signed out, the demo is marked as a demo before anything else, with a way to sign in.
+    const label = document.createElement('div');
+    label.className = 'demo-banner';
+    label.setAttribute('role', 'note');
     label.dataset.demo = 'true';
+    const text = document.createElement('p');
+    text.textContent = 'You\'re not signed in. This is a demo with fictional data (NovaByte, a fictional gaming streamer), not your plan. Changes stay in this tab.';
+    const link = document.createElement('a');
+    link.className = 'btn primary';
+    link.href = local('/sign-in');
+    link.textContent = 'Sign in to see your plan';
+    label.append(text, link);
     main.prepend(label);
   }
   const caption=document.createElement('p');
   caption.className='label-note';
-  caption.textContent='Amounts in whole dollars are rounded. Statement amounts include cents.';
+  // Audit item 42: only mention cents when this page shows some. Item 46: show the build for bug reports.
+  const built=document.documentElement.dataset.built;
+  const setCaption=()=>{
+    const cents=/\$[\d,]+\.\d{2}\b/.test(main.textContent.replace(caption.textContent,''));
+    const text=(cents?'Whole-dollar amounts are rounded. Statement amounts show cents.':'Amounts are rounded to whole dollars.')+' Build '+buildId+(built?' · '+built:'');
+    if(caption.textContent!==text) caption.textContent=text;
+    // Muse finding #254-3: the note always sits at the very end of the page.
+    if(main.lastElementChild!==caption) main.append(caption);
+  };
+  caption.dataset.build=buildId;
   main.append(caption);
+  setCaption();
+  new MutationObserver(setCaption).observe(main,{childList:true,subtree:true});
   // Unknown provenance must not be shown as a verified zero.
   function annotate(root){
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);

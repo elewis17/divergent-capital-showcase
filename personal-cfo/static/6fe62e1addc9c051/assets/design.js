@@ -69,7 +69,7 @@ const steps = [
   ['Vision', 'When will my investments sustainably cover my family’s living expenses?', '/', '#main'],
   ['Where am I now?', 'The coverage ring and gap show how much of your spending investments cover today.', '/cockpit', '#coverage'],
   ['When?', 'The durable date holds to the end of the conservative forecast. First crossing is a milestone.', '/cockpit', '#durable-date'],
-  ['What moves it?', 'Compare all five decisions. Only fully costed alternatives can be ranked.', '/decisions', '#baseline'],
+  ['What moves it?', 'Compare all five decisions. Only fully costed ones are ranked, and each one lists what it still needs.', '/decisions', '#baseline'],
   ['Make it credible', 'Review source dates and mortgage escrow. Count principal and interest only once.', '/inputs', '#spending'],
   ['Your decisions', 'Review these choices. Nothing is saved or sent.', '/', '#main']
 ];

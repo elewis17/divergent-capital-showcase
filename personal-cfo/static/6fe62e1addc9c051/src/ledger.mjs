@@ -151,6 +151,13 @@ export function household(raw,records,now){
       month:saved?index(saved.date)-index(d.asOf):0,average:plan.monthlyExpenses,last,
       missing:['rent','vacancy','expenses','escrow','tax','capex','reserve'].filter(k=>!Number.isFinite(p[k]))};
   }
+  // Task #242: properties show in alphabetical order on every screen.
+  const byName=(a,b)=>String(a?.name??'').localeCompare(String(b?.name??''),'en',{numeric:true,sensitivity:'base'});
+  if(Array.isArray(d.properties)) d.properties.sort(byName);
+  if(Array.isArray(d.financialProfile?.rentals)) d.financialProfile.rentals.sort(byName);
+  const sortedProperties=Object.fromEntries(Object.entries(properties).sort(([,a],[,b])=>byName(a,b)));
+  for(const k of Object.keys(properties)) delete properties[k];
+  Object.assign(properties,sortedProperties);
   if(at('Emergency')!=null){
     d.reserves=d.reserves??[];
     if(!d.reserves.some(emergency)) d.reserves.push({kind:'emergency',name:'Emergency',target:0});

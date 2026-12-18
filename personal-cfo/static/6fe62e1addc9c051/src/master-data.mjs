@@ -489,7 +489,9 @@ function enrich(out, records, table, basis, note) {
     out.events = [];
   }
   if (blank(out.events) && events.length) {
-    out.events = events;
+    // Audit item 9: the same event from the register and a rental's temporary fee counts once.
+    const seen = new Set();
+    out.events = events.filter(e => { const id = [e.type, e.month, e.propertyId ?? '', e.amount].join('|'); return !seen.has(id) && seen.add(id); });
     note('Known events', '/inputs#events', 'events');
   }
 }
