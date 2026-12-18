@@ -1,5 +1,6 @@
 import {launchBank} from './bank-transfer.mjs';
 import {mountBankPreview} from './bank-preview.mjs';
+import {mountMerchantRules} from './merchant-rules-ui.mjs';
 import {bankScenario} from './bank-sample.mjs';
 import {bankProposal,parseExport,approve,reconcile,purposes,rollForward} from '../../src/ledger.mjs';
 import {evaluate,monthLabel,payoffBridge,datedPosition} from '../../src/engine.mjs';
@@ -59,7 +60,8 @@ export function mountAccounts(data,stub,live){
           notice.textContent='Preview received. Review before saving.';
           // Read-only reconciliation first (#174). Mapping can be saved; balances can't change here.
           const reconcile=el('div');review.before(reconcile);
-          mountBankPreview(reconcile,data,feed,{saveMapping:map=>stub.saveLedger({...stub.data().ledger,bankAccountMap:map})});
+          mountBankPreview(reconcile,data,feed,{saveMapping:map=>stub.saveLedger({...stub.data().ledger,bankAccountMap:map}),
+            saveBudgets:o=>stub.saveLedger({...stub.data().ledger,categoryOverrides:o})});
           bankControls(review,data,stub,true,snapshot,feed);
         },message=>{notice.textContent=message;});
       }catch{notice.textContent='Allow pop-ups and open banking again.';}
@@ -128,6 +130,7 @@ export function mountAccounts(data,stub,live){
     }catch{message.textContent='Could not save. Reload and review the latest revision.';apply.disabled=false;}
   };
   rules.append(apply);book.append(rules);
+  if(stub.saveLedger)mountMerchantRules(book,data,stub);
   const preview=el('div'),message=el('p');
   message.setAttribute('role','status');
   function stage(input){
@@ -204,7 +207,7 @@ export function mountAccounts(data,stub,live){
     const plan=b.forecasts.base?.find(r=>monthLabel(data.asOf,r.month)===month);
     const section=el('details');
     section.append(el('summary',month+' · partial activity · household expenses '+(expenses.length?cash(actual):'Unavailable')));
-    section.append(el('p','Plan '+cash(plan?.spending)+' · observed difference '+cash(plan&&expenses.length?actual-plan.spending:null)+' · reconcile before updating Inputs'));
+    section.append(el('p','Plan '+cash(plan?.spending)+' · observed difference '+cash(plan&&expenses.length?actual-plan.spending:null)+' · reconcile before updating Settings'));
     for(const pair of flow.paired.pairs.filter(p=>p.date.startsWith(month))) section.append(el('p',pair.date+' · '+pair.from+' → '+pair.to+' · '+cash(pair.value)));
     for(const r of posted.filter(r=>flow.paired.pending.includes(r)||r.kind==='credit')){
       const label=el('label','Review · '+r.date+' · '+observationLabel(r)+' · '+cash(r.value));
@@ -302,9 +305,10 @@ export function bankControls(book,data,stub,live,snapshot,feed){
         button('Review bank changes',()=>{
           summary.replaceChildren();
           const mapping=Object.fromEntries(Object.entries(choices).map(([id,node])=>[id,node.value]));
-          const {ledger,counts,through,excluded}=bankProposal(previous,result,mapping,snapshot,!!confirm?.checked);
+          const posted={...result,rows:result.rows.filter(r=>!r.pending)};
+          const {ledger,counts,through,excluded}=bankProposal(previous,posted,mapping,snapshot,!!confirm?.checked);
           if(through)summary.append(el('p','History kept through '+through+' · '+excluded+' incoming entries excluded through that day. Reconcile late corrections separately.'));
-          summary.append(el('p',counts.added+' new · '+counts.changed+' corrected · '+counts.removed+' removed. Changed rows need review. Saved Inputs stay unchanged.'));
+          summary.append(el('p',counts.added+' new · '+counts.changed+' corrected · '+counts.removed+' removed. Changed rows need review. Saved Settings stay unchanged.'));
           const details=el('details');
           details.append(el('summary','Review posted rows'));
           for(const r of ledger.rows.filter(r=>r.source==='Plaid'))details.append(el('p',r.date+' · '+observationLabel(r)+' · '+cash(r.value)+' · '+r.kind));

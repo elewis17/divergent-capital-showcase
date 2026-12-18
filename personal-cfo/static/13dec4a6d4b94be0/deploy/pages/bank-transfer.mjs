@@ -15,7 +15,7 @@ export function cleanPreview(feed){
     requireValid(id(a.id)&&!known.has(a.id)&&typeof a.name==='string'&&a.name.length<=250);
     requireValid(a.current===null||Number.isFinite(a.current));
     requireValid(timestamp(a.retrievedAt)&&(a.asOf===null||timestamp(a.asOf))&&['Balance request','Cached'].includes(a.source));
-    const kind=s=>s===undefined||s===null||(typeof s==='string'&&s.length<=40&&/^[a-z ]*$/i.test(s));
+    const kind=s=>s===undefined||s===null||(typeof s==='string'&&s.length<=40&&/^[a-z0-9 -]*$/i.test(s));
     requireValid(kind(a.type)&&kind(a.subtype));
     known.add(a.id);
     return {id:a.id,name:a.name,current:a.current,asOf:a.asOf,retrievedAt:a.retrievedAt,source:a.source,

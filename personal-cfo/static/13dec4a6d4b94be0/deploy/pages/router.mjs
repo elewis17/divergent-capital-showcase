@@ -7,11 +7,12 @@ import { masterDataTotals } from '../../src/master-data.mjs';
 import { normalizeDecision } from '../../src/records.mjs';
 import { decisionEffects, layout } from '../../src/views.mjs';
 import { createAuth, protectPrivateView } from '../../src/client/auth.mjs';
-import { alfredReview, alfredShell, bindAlfred, bindTheme } from './alfred.mjs';
+import { alfredReview, alfredShell, bindAlfred, bindTheme, moneyData } from './alfred.mjs';
+import { bindMoney } from './money-screens.mjs';
 import config from './config.mjs';
 import { demoDecisions, fictionalInputs, fictionalMasterData, reviewData } from './fixtures.mjs';
 import { renderRoute } from './render.mjs';
-import { pageUrl } from './routes.mjs';
+import { pageUrl, placement } from './routes.mjs';
 import { createDataStub } from './stub-data.mjs';
 import { createSupabaseData } from './supabase-data.mjs';
 
@@ -29,9 +30,15 @@ function versionLinks(root){
 const url = new URL(location.href);
 const local = path => pageUrl(base, path);
 const routeFor = pathname => pathname.startsWith(base) ? '/' + pathname.slice(base.length).replace(/\/$/, '') : null;
+// Old /inputs/ links land on the renamed Settings page with the same query and anchor.
+if (routeFor(url.pathname) === '/inputs') {
+  location.replace(pageUrl(base, '/settings') + url.search + url.hash);
+  await new Promise(() => {});
+}
 const requestedRoute = routeFor(url.pathname);
-const reviewRoute = requestedRoute === '/' || requestedRoute === '/alfred';
-const route = requestedRoute === '/cockpit' ? '/' : requestedRoute;
+const screenRoutes = ['/transactions', '/budget', '/spending', '/safe', '/statements', '/calendar'];
+const reviewRoute = requestedRoute === '/' || requestedRoute === '/alfred' || screenRoutes.includes(requestedRoute);
+const route = requestedRoute === '/cockpit' ? '/' : requestedRoute === '/settings' ? '/inputs' : requestedRoute;
 const params = url.searchParams;
 const demoToken = 'fictional-preview';
 const halt = () => new Promise(() => {});
@@ -134,7 +141,8 @@ function renderPage() {
 
 async function sendJson(destination, form, signal) {
   signal?.throwIfAborted();
-  const path = routeFor(new URL(destination, location.href).pathname);
+  const target = routeFor(new URL(destination, location.href).pathname);
+  const path = target === '/settings' ? '/inputs' : target;
   const fail = (message, status = 400) => Response.json({ message }, { status });
   const saved = path => ({ redirected: true, url: new URL(local(path), location.origin).href });
   if (params.has('review')) return fail('State reviews are read only.');
@@ -175,9 +183,10 @@ if (reviewRoute && !gate) {
   const sample = (config?.live && !visitorDemo) ? null : visitorDemo ? (await import('./streamer.mjs')).sample : (await import('./alfred-sample.mjs')).default;
   document.querySelector('link[href$="/assets/app.css"]')?.remove();
   document.title = 'Alfred · Personal CFO';
-  document.body.innerHTML = alfredReview({ base, tab: params.get('tab'), stub, data, sample, signedIn: !visitorDemo });
+  document.body.innerHTML = alfredReview({ base, tab: params.get('tab'), screen: screenRoutes.includes(route) ? route.slice(1) : null, params, stub, data, sample, signedIn: !visitorDemo });
   document.querySelector('[data-sign-out]')?.addEventListener('click', () => { if(auth) return auth.signOut(); stub?.reset(); location.assign(local('/sign-in')); });
   bindAlfred(document, { base, data, stub, sample });
+  bindMoney(document, { data: moneyData(data, sample), stub, signedIn: !visitorDemo });
   finishPage();
   await import('../../assets/design.js');
   rebaseLinks(document.body);
@@ -190,11 +199,11 @@ rendered.body.querySelectorAll('script').forEach(script => script.remove());
 document.title = (config?.live && !visitorDemo) ? rendered.title.replace(/ · Personal CFO UAT$/, ' · Personal CFO') : rendered.title;
 document.body.className = rendered.body.className;
 const detail=rendered.querySelector('main');
-const active = requestedRoute==='/cockpit' ? 'today' : ['/money-flow','/master-data','/inputs'].includes(route) ? 'money' : 'plan';
+const [active, sub] = placement[requestedRoute] ?? ['plan'];
 const sample = (config?.live && !visitorDemo) || gate ? null : visitorDemo ? (await import('./streamer.mjs')).sample : (await import('./alfred-sample.mjs')).default;
 const signedIn = (!visitorDemo && !gate) || !!detail.querySelector('[data-sign-out]');
 detail.querySelectorAll('.app-header,.back-link,[data-sign-out]').forEach(el=>el.remove());
-document.body.innerHTML=alfredShell({base,active,signedIn,sample});
+document.body.innerHTML=alfredShell({base,active,sub:gate?null:sub,signedIn,sample});
 const main=document.querySelector('main');
 main.classList.add('detail');
 main.append(...detail.childNodes);
@@ -232,6 +241,9 @@ rebaseLinks(document.body);
 bindJsonForms(document, { sendJson, home: base });
 bindPayoffControls(document);
 if (!gate && !params.has('review') && ['/master-data', '/inputs'].includes(route)) mountReview();
+// Panels mounted above (review, ledger) also go right under the title; keep the sub-nav first.
+const inlineNav = main.querySelector('.subnav.inline');
+if (inlineNav) main.querySelector('.screen-head')?.after(inlineNav);
 if (!gate && ['/master-data','/confidence','/inputs'].includes(route)) {
   const bar=document.createElement('div');
   bar.className='section-index';
@@ -248,7 +260,7 @@ if (!gate && ['/master-data','/confidence','/inputs'].includes(route)) {
     link.textContent=title.textContent.trim().split(/ · |\n/)[0].slice(0,40);
     bar.append(link);
   }
-  if(bar.childElementCount) main.querySelector('.screen-head')?.after(bar);
+  if(bar.childElementCount) (main.querySelector('.subnav.inline') ?? main.querySelector('.screen-head'))?.after(bar);
 }
 if (url.hash) {
   const target = document.getElementById(url.hash.slice(1));
@@ -271,7 +283,7 @@ function mountReview() {
   const box = el('details');
   box.className = 'panel';
   box.id = 'refresh-inputs';
-  box.append(el('summary', 'Review Master Data → Inputs · Revision ' + master.revision + ' · ' + changes.length + (changes.length === 1 ? ' proposal' : ' proposals')));
+  box.append(el('summary', 'Review Master Data → Settings · Revision ' + master.revision + ' · ' + changes.length + (changes.length === 1 ? ' proposal' : ' proposals')));
   box.append(el('p', 'As of ' + master.effectiveDate + '. Select only the changes you want. Amounts are estimates. Applying reloads this page, so save other edits first.'));
   const labelOf = key => key.replace(/([a-z])([A-Z])/g, '$1 $2').toLowerCase();
   const display = (value, key) => {
