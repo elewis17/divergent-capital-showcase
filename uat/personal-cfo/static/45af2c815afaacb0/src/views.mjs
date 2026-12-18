@@ -35,7 +35,7 @@ const navTree = [
   { href: '/forecast', label: 'Forecast', screen: 'Forecast', icon: 'forecast', children: [] },
   { href: '/decisions', label: 'Decisions', screen: 'Decision Lab', icon: 'decisions', children: [
     { href: '/decisions/payoff', label: 'Payoff plan' }, { href: '/decisions/preview', label: 'Decision preview', contextual: true }] },
-  { href: '/inputs', label: 'Inputs', screen: 'Inputs', icon: 'inputs', children: [
+  { href: '/inputs', label: 'Settings', screen: 'Settings', icon: 'inputs', children: [
     { href: '/master-data', label: 'Master Data' }] }
 ];
 const icons = {
@@ -123,7 +123,7 @@ function bridgePanel(data, baseline) {
     ['Opening principal', money(b.principal)], ['Dedicated savings', money(b.saved)], ['Net mortgage exposure', money(b.gap)],
     ['Transfer per month', money(data.mortgageSavings.monthlyTransfer)],
     ['Savings evidence', data.basis?.['mortgageSavings.balance']?.asOf || data.financialProfile?.asOf || data.planningContext?.asOf || 'Date pending'],
-    ['Savings yield', b.annualYield == null ? '0% assumed · no rate recorded' : pct(b.annualYield) + ' · ' + (data.mortgageSavings.annualYield != null ? 'Inputs' : 'historical estimate')],
+    ['Savings yield', b.annualYield == null ? '0% assumed · no rate recorded' : pct(b.annualYield) + ' · ' + (data.mortgageSavings.annualYield != null ? 'Settings' : 'historical estimate')],
     ['Original target', shortMonth(target) || 'Pending'], ['Rebased funding estimate', at(b.crossing)],
     ['Projected shortfall at original target', b.targetGap == null ? 'Outside projection' : money(b.targetGap)],
     ['Timing vs target', delta == null ? 'Pending' : delta === 0 ? 'On target' : Math.abs(delta) + ' months ' + (delta > 0 ? 'later' : 'earlier')],
@@ -131,7 +131,7 @@ function bridgePanel(data, baseline) {
     ['Share of take-home saved before → after', pct(data.w2 > 0 ? data.mortgageSavings.monthlyTransfer / data.w2 : null) + ' → ' + pct(step?.rate)],
     ['Funding check', data.flow && (data.flow.asset==null||data.flow.liquid==null)?'Unrecorded · Review the emergency balance and checking records.':baseline.forecasts.base.some(r => r.month <= (b.crossing ?? Infinity) && r.cash < r.reservedCash)
       ? 'Transfer plan falls below reserves' : 'No projected household reserve breach before funding']
-  ]) + '<p>Inputs · ' + e(data.asOf) + '. Interest accrues before monthly deposits. Funding assumes planned transfers. Redirecting principal and interest starts with the first avoided payment. This scenario leaves the loan in the baseline.</p>' +
+  ]) + '<p>Settings · ' + e(data.asOf) + '. Interest accrues before monthly deposits. Funding assumes planned transfers. Redirecting principal and interest starts with the first avoided payment. This scenario leaves the loan in the baseline.</p>' +
     '<details><summary>Monthly balance and savings</summary><div class="table" tabindex="0"><table><thead><tr><th>Month</th><th>Debt</th><th>Saved</th><th>Gap</th><th>Freed</th></tr></thead><tbody>' +
     b.schedule.slice(0,60).map(r => '<tr><th>' + e(at(r.month)) + '</th>' + [r.debt,r.saved,r.gap,r.freed].map(n => '<td>' + money(n) + '</td>').join('') + '</tr>').join('') +
     '</tbody></table></div></details>' : '<p>Supply a reconciled loan, dedicated savings and monthly transfer to estimate funding.</p>';
@@ -185,7 +185,7 @@ function sweepPanel(data,baseline) {
         const r=row?.rentals.find(x=>x.name===p.name);
         const t=transfers.find(x=>x.name===p.name);
         return '<h3>'+e(p.name)+'</h3>'+summary([['Opening evidence',p.asOf??'Unknown'],['Balance',money(p.balance)],['Floor',money(p.floor)],['Excess',money(p.excess)],['Next quarter end',date(data.asOf,p.month)],['Projected quarterly transfer',money(p.safe)],['Transfer to Financial Freedom',!t?'Nothing due':t.status==='due'?'Due now · move '+money(t.amount)+' by hand':t.status==='done'?'Done · '+t.date:'Next · '+date(data.asOf,t.month)],['Last matched sweep',p.last?p.last.date+' · '+money(p.last.value):'Unrecorded'],
-        ['Scheduled rent',money(r?.rent)],['Floor evidence',p.history.length?'Six reconciled statements':p.average==null?'Modeled costs':'Inputs · monthly expense estimate'],['Last collected rent',p.closed.length?p.closed.at(-1).month+' · '+money(p.closed.at(-1).collected):'Unavailable until reconciled'],['Vacancy',p.missing.includes('vacancy')?'Unavailable':money(r?.vacancy)],['Operating costs',p.missing.includes('expenses')?'Unavailable':money(r?.expenses)],['Escrow',p.missing.includes('escrow')?'Unavailable':money(r?.escrow)],['Interest',money(r?.interest)],['Principal',money(r?.principal)],['Capital expenses',p.missing.includes('capex')?'Unavailable':money(r?.capex)],['Reserve contribution',p.missing.includes('reserve')?'Unavailable':money(r?.reserve)],['Rental tax',p.missing.includes('tax')?'Unavailable':money(r?.tax)],['Net after costs',money(r?.cash)],['Assumed zero · verify',p.missing.join(', ')||'None']]);
+        ['Scheduled rent',money(r?.rent)],['Floor evidence',p.history.length?'Six reconciled statements':p.average==null?'Modeled costs':'Settings · monthly expense estimate'],['Last collected rent',p.closed.length?p.closed.at(-1).month+' · '+money(p.closed.at(-1).collected):'Unavailable until reconciled'],['Vacancy',p.missing.includes('vacancy')?'Unavailable':money(r?.vacancy)],['Operating costs',p.missing.includes('expenses')?'Unavailable':money(r?.expenses)],['Escrow',p.missing.includes('escrow')?'Unavailable':money(r?.escrow)],['Interest',money(r?.interest)],['Principal',money(r?.principal)],['Capital expenses',p.missing.includes('capex')?'Unavailable':money(r?.capex)],['Reserve contribution',p.missing.includes('reserve')?'Unavailable':money(r?.reserve)],['Rental tax',p.missing.includes('tax')?'Unavailable':money(r?.tax)],['Net after costs',money(r?.cash)],['Assumed zero · verify',p.missing.join(', ')||'None']]);
       }).join('')+'</section>';
   }
   if (!baseline) return '';
@@ -450,8 +450,8 @@ export function payoffPlan({ data, baseline, masterData }, token) {
   const preview = data.environment !== 'live';
   if(data.flow) return layout('Payoff plan',confidenceLink(baseline,data)+(bridgePanel(data,baseline)||'<p>Loan or rental evidence pending.</p>')+sweepPanel(data,baseline),token,'/decisions/payoff','',preview,'/decisions');
   if (!data.financialProfile?.payoff) return layout('Payoff plan', section('No payoff plan yet',
-    '<p>Add the mortgage and payoff savings details in Inputs to see when the payoff could be funded.</p>' +
-    button('Open Inputs', '/inputs#cash-plans')), token, '/decisions/payoff', '', preview, '/decisions');
+    '<p>Add the mortgage and payoff savings details in Settings to see when the payoff could be funded.</p>' +
+    button('Open Settings', '/inputs#cash-plans')), token, '/decisions/payoff', '', preview, '/decisions');
   const { profile, principal, balance, savedTarget, goal, funded, plan, projection } = payoffFigures(data, masterData);
   const track = payoffTimeline(plan, projection.date);
   const coverage = payoffCoverage(principal, balance);
@@ -484,7 +484,7 @@ export function payoffPlan({ data, baseline, masterData }, token) {
               <p class="coverage-lead"><strong>${e(pct(coverage.current))}</strong> · ${e(money(balance))} set aside against ${e(money(principal))} outstanding</p>
               <p class="muted">Dedicated payoff savings divided by outstanding principal. Home equity and other savings are excluded. <a href="/inputs#cash-plans">Review savings</a> · <a href="/inputs#mortgage">Review principal</a></p>
               <details class="coverage-detail"><summary>What if I use more savings?</summary>
-              <p>Include only additional cash after protecting reserves. Exclude amounts already set aside. This comparison leaves the loan, saved Inputs and funding timeline unchanged.</p>
+              <p>Include only additional cash after protecting reserves. Exclude amounts already set aside. This comparison leaves the loan, saved Settings and funding timeline unchanged.</p>
               ${grid(field('extraSavings', 'Additional savings available', null) + field('coverageTarget', 'Optional target coverage (%)', null))}
               <p role="status" data-payoff-scenario></p></details>` : ''}
               <h2 class="payoff-savings-heading">Payoff savings</h2>
@@ -549,8 +549,8 @@ export function payoffPlan({ data, baseline, masterData }, token) {
 }
 
 export function masterDataPage(records, totals, token, saved = false) {
-  if (!records) return layout('Master Data', section('No master records loaded', '<p>Open Inputs to review the forecast records.</p>' +
-    button('Open Inputs', '/inputs')), token, '/master-data', '', false, '/inputs');
+  if (!records) return layout('Master Data', section('No master records loaded', '<p>Open Settings to review the forecast records.</p>' +
+    button('Open Settings', '/inputs')), token, '/master-data', '', false, '/inputs');
   // Mortgage and rental performance tie to statements, so every money figure in those two sections
   // shows cents; every other section is whole dollars (CF-9, DS-F2). Never mixed within a section.
   const statementSections = ['mortgage', 'rental-performance'];
@@ -602,8 +602,8 @@ export function masterDataPage(records, totals, token, saved = false) {
         ['Monthly gross rent', money(totals.monthlyGrossRent)], ['Annual gross rent', money(totals.annualGrossRent)],
         ['Implied annual rental costs', money(totals.impliedAnnualRentalCosts)]
       ])}
-      <div class="actions">${button('Download JSON', '/master-data.json')}${button('Open Inputs', '/inputs', 'ghost')}</div>
-      <p class="muted">Totals recalculate from the saved records. Use Inputs to review figures before applying them to the forecast.</p>
+      <div class="actions">${button('Download JSON', '/master-data.json')}${button('Open Settings', '/inputs', 'ghost')}</div>
+      <p class="muted">Totals recalculate from the saved records. Use Settings to review figures before applying them to the forecast.</p>
     </section>
     <div class="stack payoff-details">${groups}</div>`, token, '/master-data', '', false, '/inputs');
 }
@@ -784,8 +784,8 @@ export function confidenceScreen({ data, baseline }, token) {
         ...(label === 'Investments and contributions' ? (data.accounts ?? []).map(a => data.basis?.['accounts.' + a.id + '.distribution']) : [])].filter(Boolean);
       if (!issues.length && !evidence.length) return '';
       return `<section class="panel"><h2>${e(label)}</h2>
-        ${issues.length ? `<ul class="review-list">${issues.map(item => `<li><b>${item.missing ? 'Missing' : item.assumed ? 'Assumed' : item.estimated ? 'Estimate' : /stale/i.test(item.reason) ? 'Stale' : 'Needs verification'}</b><p>${e(item.label)} · ${e(item.reason)}</p>${button(item.href.startsWith('https://') ? 'Open in DealStack' : 'Review in Inputs', item.href === '/inputs' ? href : item.href)}</li>`).join('')}</ul>`
-        : `<p>${e(basisLabels[evidence[0].kind] || 'Source recorded')}</p>${button('Review in Inputs', href)}`}
+        ${issues.length ? `<ul class="review-list">${issues.map(item => `<li><b>${item.missing ? 'Missing' : item.assumed ? 'Assumed' : item.estimated ? 'Estimate' : /stale/i.test(item.reason) ? 'Stale' : 'Needs verification'}</b><p>${e(item.label)} · ${e(item.reason)}</p>${button(item.href.startsWith('https://') ? 'Open in DealStack' : 'Review in Settings', item.href === '/inputs' ? href : item.href)}</li>`).join('')}</ul>`
+        : `<p>${e(basisLabels[evidence[0].kind] || 'Source recorded')}</p>${button('Review in Settings', href)}`}
         ${evidence.length ? `<ul class="evidence">${[...new Set(evidence.map(r => `<li>${chip(r.kind)} ${e(r.source || 'No source recorded')} · ${e(r.asOf || 'No date recorded')}</li>`))].join('')}</ul>` : ''}
       </section>`;
     }).join('')}</div><p class="muted footer-note">A figure counts as verified only when you confirm it against a source, or it arrives from DealStack as an actual.</p>`, token, '/confidence', '', data.environment !== 'live', '/');
@@ -863,7 +863,7 @@ export function moneyFlow({ data, baseline, property }, token) {
   if(!property && data.flow) flow.push(['Basement rent → Financial Freedom',row.basement,{basis:{kind:'estimate',source:'Household rental · no reserve floor',asOf:data.financialProfile?.asOf},formula:'Direct deposit. Excludes shared home mortgage already in household spending.',href:'/inputs#ledger'}]);
   if (!property) flow.push(
     ['Investment distributions', data.flow?.missingDistribution && !row.investmentCash?null:row.investmentCash, { basis: forecastBasis, formula: 'After-tax distributable income from brokerage accounts. ' + (data.accounts ?? []).map(a =>
-      a.name + ' · ' + (data.basis?.['accounts.' + a.id + '.distribution']?.source || (a.mode === 'draw' ? 'Withdrawals shown separately' : a.distribution ? 'Inputs' : 'Zero assumed · verify distributions'))).join(' / '), href: '/inputs#investments' }],
+      a.name + ' · ' + (data.basis?.['accounts.' + a.id + '.distribution']?.source || (a.mode === 'draw' ? 'Withdrawals shown separately' : a.distribution ? 'Settings' : 'Zero assumed · verify distributions'))).join(' / '), href: '/inputs#investments' }],
     ['Sustainable investment cash flow', row.sustainable, { basis: forecastBasis, formula: 'Distributable rental cash flow plus basement rent and investment distributions.' }],
     ['Household spending', -row.normalizedSpending, { basis: data.basis?.spending ?? forecastBasis, formula: 'Spending categories plus the monthly irregular allowance and primary mortgage principal and interest.', href: '/inputs#spending' }],
     ['Monthly gap', row.gap, { basis: forecastBasis, formula: 'Household spending less sustainable investment cash flow, floored at zero.' }]
@@ -987,7 +987,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
   const inputGroup = (id, title, content) => `<details class="panel input-disclosure" id="${id}"${id === 'spending' ? ' open' : ''}>
     <summary>${e(title)}</summary><div class="stack">${content}</div>
   </details>`;
-  return layout('Inputs', `${changeBanner(change)}${notice && !change ? `<p class="notice" role="status">${e(notice)}</p>` : ''}
+  return layout('Settings', `${changeBanner(change)}${notice && !change ? `<p class="notice" role="status">${e(notice)}</p>` : ''}
   ${planningNotes(data)}
   ${baseline?reservePanel(data,baseline):''}
   ${reviewQueue}

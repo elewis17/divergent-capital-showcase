@@ -74,7 +74,7 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
       'The funding gap is the positive difference between the required floor and the recorded emergency asset. Checking liquidity is a separate test.');
     result.facts.push(['Emergency asset',asset==null?'Unrecorded':formatMoney(asset)],['Required floor',formatMoney(r?.emergencyTarget)],
       ['Funding gap',asset==null||r?.reserveGap==null?'Unknown':r.reserveGap===0?'$0 · fully funded':formatMoney(r.reserveGap)],['Month-end after reserves',formatMoney(r?.afterReserves)]);
-    result.sources.push({label:'Inputs · emergency policy and balance',href:url('/inputs#reserves')},{label:'Ledger · posted balances',href:url('/inputs#ledger')});
+    result.sources.push({label:'Settings · emergency policy and balance',href:url('/inputs#reserves')},{label:'Ledger · posted balances',href:url('/inputs#ledger')});
     return result;
   }
   if(topic==='cash'&&data.flow) return {
@@ -108,8 +108,8 @@ export function answerAlfred(topic, { data, forecast, records, fictional, url, s
     const rentalGap = current?.coverage == null;
     const reason = data.rentalNotice || data.rentalIssue || baseline.confidence.issues?.find(i => !i.estimated)?.reason;
     const sources = [{ label: 'Money Flow · Forecast breakdown', href: url('/money-flow') },
-      { label: 'Inputs · Spending' + (data.basis?.spending?.asOf ? ' · ' + data.basis.spending.asOf : ''), href: url('/inputs#spending') },
-      { label: 'Inputs · Investment distributions', href: url('/inputs#investments') },
+      { label: 'Settings · Spending' + (data.basis?.spending?.asOf ? ' · ' + data.basis.spending.asOf : ''), href: url('/inputs#spending') },
+      { label: 'Settings · Investment distributions', href: url('/inputs#investments') },
       { label: 'DealStack · ' + (data.snapshotAsOf?.slice(0, 10) || 'Snapshot pending'), href: url('/inputs#dealstack') },
       ...(data.flow?[{label:'Basement rent · household profile · '+(data.financialProfile?.asOf??'date unknown'),href:url('/money-flow')}]:[]),forecastSource[1]];
     const facts = current ? [

@@ -207,7 +207,7 @@ export function mountAccounts(data,stub,live){
     const plan=b.forecasts.base?.find(r=>monthLabel(data.asOf,r.month)===month);
     const section=el('details');
     section.append(el('summary',month+' · partial activity · household expenses '+(expenses.length?cash(actual):'Unavailable')));
-    section.append(el('p','Plan '+cash(plan?.spending)+' · observed difference '+cash(plan&&expenses.length?actual-plan.spending:null)+' · reconcile before updating Inputs'));
+    section.append(el('p','Plan '+cash(plan?.spending)+' · observed difference '+cash(plan&&expenses.length?actual-plan.spending:null)+' · reconcile before updating Settings'));
     for(const pair of flow.paired.pairs.filter(p=>p.date.startsWith(month))) section.append(el('p',pair.date+' · '+pair.from+' → '+pair.to+' · '+cash(pair.value)));
     for(const r of posted.filter(r=>flow.paired.pending.includes(r)||r.kind==='credit')){
       const label=el('label','Review · '+r.date+' · '+observationLabel(r)+' · '+cash(r.value));
@@ -308,7 +308,7 @@ export function bankControls(book,data,stub,live,snapshot,feed){
           const posted={...result,rows:result.rows.filter(r=>!r.pending)};
           const {ledger,counts,through,excluded}=bankProposal(previous,posted,mapping,snapshot,!!confirm?.checked);
           if(through)summary.append(el('p','History kept through '+through+' · '+excluded+' incoming entries excluded through that day. Reconcile late corrections separately.'));
-          summary.append(el('p',counts.added+' new · '+counts.changed+' corrected · '+counts.removed+' removed. Changed rows need review. Saved Inputs stay unchanged.'));
+          summary.append(el('p',counts.added+' new · '+counts.changed+' corrected · '+counts.removed+' removed. Changed rows need review. Saved Settings stay unchanged.'));
           const details=el('details');
           details.append(el('summary','Review posted rows'));
           for(const r of ledger.rows.filter(r=>r.source==='Plaid'))details.append(el('p',r.date+' · '+observationLabel(r)+' · '+cash(r.value)+' · '+r.kind));

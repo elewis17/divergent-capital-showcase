@@ -5,7 +5,7 @@ import { alfredHome } from '../../src/environment.mjs';
 import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
 import { answerAlfred, classifyQuestion, independenceFacts, topics } from './alfred-answers.mjs';
 import { symbols } from './alfred-icons.mjs';
-import { pageUrl } from './routes.mjs';
+import { pageUrl, subnav } from './routes.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
   ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
@@ -243,7 +243,19 @@ function monitor(data,baseline,url){
   return '<section class="book"><h2>Alfred review</h2>'+alerts.join('')+row('Account ledger','Review balances and transfers','',''+url('/inputs#ledger'))+'</section>';
 }
 
-export function alfredReview({ base, tab, stub, data, sample, signedIn }) {
+// Money and Plan screens that the builder package adds. Each phase replaces its
+// placeholder with the real screen; until then the screen says where things are today.
+const screens = {
+  transactions: ['money', 'Transactions', 'Every transaction with its budget and category tag.', [['Accounts', '/?tab=money']], 'task #185'],
+  budget: ['money', 'Budget', 'Business first, then household, then total cash flow.', [['Money Flow', '/money-flow']], 'task #185'],
+  spending: ['money', 'Spending', 'Spending by your budget categories over time.', [['Accounts', '/?tab=money']], 'task #185'],
+  safe: ['money', 'Safe to spend', 'What is safe to spend, what is reserved, and why.', [['Plan', '/?tab=plan']], 'task #185'],
+  statements: ['money', 'Statements', 'Balance sheet, income statement and cash flow.', [['Master Data', '/master-data']], 'task #186'],
+  calendar: ['plan', 'Calendar', '', [], '']
+};
+
+export function alfredReview({ base, tab, screen, stub, data, sample, signedIn }) {
+  if (Object.hasOwn(screens, screen ?? '')) return screenReview({ base, screen, data, sample, signedIn });
   const active = Object.hasOwn(tabs, tab ?? '') ? tab : 'today';
   const url = path => pageUrl(base, path);
   const href = key => url('/?tab=' + key);
@@ -262,16 +274,36 @@ export function alfredReview({ base, tab, stub, data, sample, signedIn }) {
     (sample ? 'Fictional UAT' : 'Your household') + '</span></div>' + (active==='today'?coverageBrief(data,forecastResult.baseline,url):'') + view +
     (active==='today' ? '<div class="guide-links">'+row('Cockpit','Coverage and long-term outlook','',url('/cockpit'))+
       row('Guided walkthrough','Six steps through your plan','',url('/?guide=1'))+'</div>' : '');
-  return alfredShell({base,active,signedIn,sample,content});
+  return alfredShell({base,active,sub:active==='today'?null:active==='money'?'accounts':'plan',signedIn,sample,content});
 }
 
-export function alfredShell({base,active,signedIn,sample,content=''}) {
+function screenReview({ base, screen, data, sample, signedIn }) {
+  const [active, name, purpose, links, task] = screens[screen];
+  const url = path => pageUrl(base, path);
+  const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : 'Your household') + '</span></div>';
+  const body = screen === 'calendar' ? monthlyCalendar(data, evaluate(data).baseline, url) :
+    '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
+    escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
+    links.map(([label, path]) => row(label, 'Where this lives today', '', url(path))).join('') + '</div></section>';
+  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + body });
+}
+
+// Pinned under the toolbar on Money and Plan screens only (builder package §4).
+function subNav(url, active, sub) {
+  const items = subnav[active];
+  if (!items) return '';
+  return '<div class="subnav-bar"><div class="subnav" role="navigation" aria-label="' + tabs[active][0] + ' sections">' + items.map(([key, label, path]) =>
+    '<a href="' + escape(url(path)) + '"' + (key === sub ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div></div>';
+}
+
+export function alfredShell({base,active,sub,signedIn,sample,content=''}) {
   const url = path => pageUrl(base, path);
   const href = key => url('/?tab=' + key);
   const start = symbols + '<a class="skip" href="#main">Skip to briefing</a><header><div class="bar"><a class="home" href="' +
     escape(alfredHome) + '">' + icon('home') + 'Home</a><a class="brand" href="' + href('today') +
     '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme"></button>' +
-    (signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header><div class="frame">' +
+    (signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
+    subNav(url, active, sub) + '<div class="frame">' +
     '<nav aria-label="Personal CFO">' + Object.entries(tabs).map(([key, [text, svg]]) => '<a href="' + href(key) + '"' +
     (key === active ? ' aria-current="page"' : '') + '>' + icon(svg) + text + '</a>').join('') +
     '<button class="ask" type="button" aria-haspopup="dialog" aria-controls="ask-alfred" data-alfred-ask>' + icon('alfred') + 'Ask Alfred</button></nav><main id="main">';
@@ -396,7 +428,7 @@ export function bindTheme(document){
   function setTheme(next) {
     document.documentElement.dataset.theme = next;
     theme.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
-    theme.innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
+    theme.innerHTML = icon('sun');
   }
   let preferred = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   try { preferred = localStorage.getItem('dc-theme') === 'light' ? 'light' : localStorage.getItem('dc-theme') === 'dark' ? 'dark' : preferred; } catch {}

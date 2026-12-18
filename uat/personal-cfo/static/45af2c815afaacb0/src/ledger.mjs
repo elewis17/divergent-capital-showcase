@@ -41,7 +41,7 @@ export function registry(data) {
     const value=plan?.balance ?? (name==='Financial Freedom'?data.mortgageSavings?.balance:
       asset?.length===1?asset[0].balance:null);
     return {name, value:saved?.value??value??null,date:saved?.date??(value!=null?data.financialProfile?.asOf??data.asOf:null),
-      source:saved?.source??(value!=null?'Inputs':'Unrecorded'),earmarked:!['Personal','Expense'].includes(name)};
+      source:saved?.source??(value!=null?'Settings':'Unrecorded'),earmarked:!['Personal','Expense'].includes(name)};
   });
   const total=n=>entries.slice(0,n).every(x=>Number.isFinite(x.value))?entries.slice(0,n).reduce((s,x)=>s+x.value,0):null;
   return {entries,gross:total(3),liquid:total(2)};
