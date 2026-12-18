@@ -318,3 +318,4 @@ main label, main fieldset, #ledger { min-width:0; overflow-wrap:anywhere }
 .rate-hint { display: block; margin-top: 4px; color: var(--dc-muted, var(--muted)); font-size: .82rem; font-weight: 400; }
 .fields label { overflow-wrap: anywhere; }
 @media (min-width: 700px) { body .section-index, body .frame .section-index { flex-wrap: wrap; white-space: normal; overflow-x: visible; row-gap: 4px; } }
+.glossary dl{margin:8px 0 0}.glossary dt{font-weight:600;margin-top:10px}.glossary dd{margin:2px 0 0;color:var(--dc-muted)}

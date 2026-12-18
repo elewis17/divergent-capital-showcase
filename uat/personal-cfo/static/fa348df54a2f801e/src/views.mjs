@@ -1168,7 +1168,7 @@ export function inputs(data, token, notice = '', change = null, baseline = null)
     ${data.canConnectDealStack ? button(data.rentalStatus === 'connected' ? 'Reconnect DealStack' : 'Connect DealStack', '/dealstack/connect') : ''}
     ${Number.isInteger(data.publishedCount) ? '<p>Published rentals · ' + data.publishedCount + ' · Included in forecast · ' + data.properties.length + ' · Matched to Master Data · ' + data.properties.filter(p => p.holdingId).length + '</p>' : ''}
     <ul>${(data.properties ?? []).map(p => `<li>${p.href ? button(p.name + ' · Open in DealStack', p.href) : e(p.name)}</li>`).join('')}</ul>`)}
-  <div class="form-actions"><button class="btn primary">Save inputs</button><p data-form-status role="status"></p></div></form>`, token, '/inputs', 'Review household inputs and the evidence behind your forecast.', data.environment !== 'live');
+  <div class="form-actions"><button class="btn primary">Save inputs</button><p data-form-status role="status"></p></div></form>${glossary()}`, token, '/inputs', 'Review household inputs and the evidence behind your forecast.', data.environment !== 'live');
 }
 
 const types = [['payoff', 'Pay off a mortgage'], ['acquire', 'Acquire another rental'], ['lump', 'Invest a lump sum in brokerage'], ['contribution', 'Increase regular contributions'], ['sell', 'Sell and redeploy a property']];
@@ -1324,4 +1324,19 @@ export function reviewStates(token) {
   return layout('Review UAT states', `<section class="panel"><h2>Preview with fictional inputs</h2>
   <div class="actions">${['ready','verification','missing','disconnected','no-date'].map(key => button(words(key.replace('-', ' ')), '/?review=' + key)).join('')}</div>
   <p class="muted">These review routes never write to your saved inputs.</p></section>`, token, '/review-states', '', true, '/');
+}
+
+// Audit item 47: plain definitions for words the screens use without explaining.
+export const GLOSSARY = [
+  ['DealStack', 'Your real estate app. Property records and rent come from there, so you never type them twice.'],
+  ['Register only', 'Tracked in the account list but not counted in cash totals or the forecast.'],
+  ['Durable financial independence', 'When investment and rental income keep covering spending for good, without paychecks. Separate from paying off the house.'],
+  ['Fixed goal', 'A target amount you set yourself, instead of one the forecast works out.'],
+  ['Rebased', 'The forecast restarted from the latest recorded balances, so earlier months no longer carry forward.'],
+  ['Evidence unavailable', 'There is no statement, import or record behind this number yet. It is not a confirmed zero.'],
+  ['Assumed zero', 'Counted as zero for now because nothing is recorded. It changes once there is evidence.']
+];
+export function glossary() {
+  return '<details class="panel glossary" id="glossary"><summary>What these words mean</summary><dl>' +
+    GLOSSARY.map(([term, meaning]) => '<dt>' + e(term) + '</dt><dd>' + e(meaning) + '</dd>').join('') + '</dl></details>';
 }

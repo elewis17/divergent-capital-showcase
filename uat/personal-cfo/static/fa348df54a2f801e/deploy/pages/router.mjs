@@ -112,8 +112,17 @@ function finishPage(){
   }
   const caption=document.createElement('p');
   caption.className='label-note';
-  caption.textContent='Amounts in whole dollars are rounded. Statement amounts include cents.';
+  // Audit item 42: only mention cents when this page shows some. Item 46: show the build for bug reports.
+  const built=document.documentElement.dataset.built;
+  const setCaption=()=>{
+    const cents=/\$[\d,]+\.\d{2}\b/.test(main.textContent.replace(caption.textContent,''));
+    const text=(cents?'Whole-dollar amounts are rounded. Statement amounts show cents.':'Amounts are rounded to whole dollars.')+' Build '+buildId+(built?' · '+built:'');
+    if(caption.textContent!==text) caption.textContent=text;
+  };
+  caption.dataset.build=buildId;
   main.append(caption);
+  setCaption();
+  new MutationObserver(setCaption).observe(main,{childList:true,subtree:true});
   // Unknown provenance must not be shown as a verified zero.
   function annotate(root){
     const walker=document.createTreeWalker(root,NodeFilter.SHOW_TEXT);

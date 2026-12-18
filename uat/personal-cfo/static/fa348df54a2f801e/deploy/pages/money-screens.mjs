@@ -286,7 +286,7 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
   return (month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '') +
     businessCard + householdCard +
     card('Total cash flow · before paychecks', '<div class="m-big' + (flow < 0 ? ' neg' : '') + '">' + (flow == null ? 'Unknown' : formatMoney(flow) + (gaps.length ? ' · provisional' : '')) + '</div><p class="copy">' + escape(sentence) + (gaps.length ? ' ' + escape(costGapNote(gaps)) + '.' : '') + '</p>', ' data-total') +
-    '<p class="copy m-note">Tap any line to see its transactions, filtered by tag.</p>' + bills;
+    '<p class="copy m-note">Select any line to see its transactions, filtered by tag. Other planned costs open Settings, where they are recorded. Total cash flow is worked out from the lines above, so it has no transactions of its own.</p>' + bills;
 }
 
 // ---------- 3.5 Spending ----------
@@ -520,7 +520,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
       line('Paycheck income', (pay.grown ? 'W-2 after tax · ' + money(pay.base) + ' in Settings, grown for this month' : 'W-2 after tax · same as Settings'), plan(s.pay), drillTo(url, HOUSEHOLD, 'Paychecks')),
       line('Bills + spending', 'Same total as Budget', out(s.spent), drillTo(url, HOUSEHOLD)),
       line('Household surplus', '', signedMoney(s.surplus), null, true)].join('')) +
-      '<p class="copy m-note">Tap any line for its transactions. Transfers never count as income or spending. ' + escape(BASEMENT_RULE) + '</p>';
+      '<p class="copy m-note">Select any line for its transactions. Transfers never count as income or spending. ' + escape(BASEMENT_RULE) + '</p>';
   }
   const transfer = t => t.value == null ? 'Unknown' :
     t.value === 0 ? (t.key === 'sweeps' || t.na ? '$0 · not applicable' : '$0 · assumed zero') : formatMoney(t.value);
