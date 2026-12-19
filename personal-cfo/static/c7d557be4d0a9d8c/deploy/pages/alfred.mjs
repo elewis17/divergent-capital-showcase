@@ -319,7 +319,7 @@ function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
       // Muse finding #266-1: the 60-month forecast is open under the grid, not tucked away.
       '<details class="cal-forecast" open><summary>Month by month · cash forecast</summary><p class="extra">The grid above shows posted transactions. The forecast below shows month-end balances, which stay pending until opening balances are recorded.</p>' + monthlyCalendar(data, baseline(), url) + '</details>' :
     screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
-    screen === 'budget' ? budgetScreen({ data, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
+    screen === 'budget' ? budgetScreen({ data, sample, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
     screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
     screen === 'statements' ? statementsScreen({ data, baseline: baseline(), records: sample ? null : stub.masterData(), sample, url, params }) :
     screen === 'safe' ? safeScreen({ data, baseline: baseline(), sample, url, compare: compareTransfer }) :

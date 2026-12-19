@@ -4,7 +4,20 @@
 export const APPROVED = ['Auto & Transport', 'Bills & Utilities', 'Business', 'Dining & Drinks', 'Entertainment & Rec.', 'Fees', 'Gifts',
   'Groceries', 'Health & Wellness', 'Home & Garden', 'Medical', 'Misc', 'MSA Expense', 'Primary mortgage payment', 'Shopping', 'Travel & Vacation'];
 
+// Income and non-spending homes (task #294). Income never counts as spending. A security
+// deposit is money held for a tenant (a liability) and a reimbursement just pays you back, so
+// neither is income or spending. Tax and Insurance are ordinary categories: money out counts,
+// a refund nets against them.
+export const INCOME = ['Salary/W2 Income', 'Interest Income', 'Rental income', 'Basement rent', 'Other income'];
+export const NOT_SPENDING = ['Reimbursement', 'Security deposit'];
+export const EXTRA = ['Tax', 'Insurance'];
+export const HOUSEHOLD_CHOICES = [...APPROVED, ...EXTRA, ...INCOME.filter(c => c !== 'Rental income'), ...NOT_SPENDING].sort((a, b) => a.localeCompare(b));
+export const excludedFromSpending = c => INCOME.includes(c) || NOT_SPENDING.includes(c);
+
 export const PLAID_MAP = {
+  INCOME_WAGES: 'Salary/W2 Income',
+  INCOME_INTEREST_EARNED: 'Interest Income',
+  INCOME_OTHER_INCOME: 'Other income',
   ENTERTAINMENT_OTHER_ENTERTAINMENT: 'Entertainment & Rec.',
   ENTERTAINMENT_SPORTING_EVENTS_AMUSEMENT_PARKS_AND_MUSEUMS: 'Entertainment & Rec.',
   FOOD_AND_DRINK_BEER_WINE_AND_LIQUOR: 'Dining & Drinks',

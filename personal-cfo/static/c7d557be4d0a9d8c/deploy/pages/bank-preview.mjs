@@ -3,7 +3,7 @@
 // the dashboard or DealStack. "Save mapping" stores only which account goes where.
 import { EXCLUDE, mappingTargets, previewReconciliation, resolveMapping, suggestMapping } from '../../src/bank-reconcile.mjs';
 import { formatMoney } from '../../src/format.mjs';
-import { budgetFor, budgetNames, rowKey } from '../../src/merchant-rules.mjs';
+import { tagFor } from '../../src/money.mjs';
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -19,10 +19,6 @@ export function mountBankPreview(host, data, feed, { saveMapping, saveBudgets, s
   const suggestions = suggestMapping(feed.accounts, data, saved);
   const targets = mappingTargets(data);
   const choices = sample ? { ...(sample.choices ?? {}) } : {};
-  const rules = data.ledger?.merchantRules ?? sample?.rules ?? {};
-  const overrides = { ...(data.ledger?.categoryOverrides ?? {}) };
-  const names = budgetNames(data);
-  let budgetsChanged = false;
   const panel = el('section', null, 'panel bank-preview');
   panel.setAttribute('aria-label', 'Bank reconciliation preview');
   const status = el('p');
@@ -79,27 +75,24 @@ export function mountBankPreview(host, data, feed, { saveMapping, saveBudgets, s
 
     body.append(el('h3', 'Transactions'));
     body.append(el('p', `Purchases after import: ${cash(preview.spending)}. Card payments and transfers are moves, not spending.`));
-    const groups = [['added', 'Would be added'], ['matched', 'Already recorded · matched'], ['held', 'Held for your review'], ['pending', 'Pending at the bank · not counted'], ['excluded', 'From excluded accounts']];
-    for (const [key, title] of groups) {
-      const rows = preview.rows[key];
-      const details = el('details');
-      if (key === 'held' && rows.length) details.open = true;
-      details.append(el('summary', `${title} · ${rows.length}`));
-      for (const r of rows) {
-        const line = el('p', `${r.date} · ${r.accountName} · ${r.description ?? 'No description'} · ${cash(r.value)}${r.move ? ' · move' : ''}`);
+    // One queue (#292): categories apply automatically on import. Anything left goes to
+    // Transactions → Need you, so nothing gets categorized twice.
+    const tagData = { ...data, ledger: { ...data.ledger, rows: [] } };
+    const needs = preview.rows.added.filter(r => !r.move && tagFor({ ...r, kind: 'review' }, tagData).source === 'review').length;
+    const note = el('p', `Categories apply automatically after import. ${needs ? needs + (needs === 1 ? ' new transaction' : ' new transactions') + ' will need a tag in ' : 'Nothing new should need a tag. Check '}`);
+    const go = el('a', 'Transactions → Need you'); go.href = '../transactions/'; note.append(go, document.createTextNode('.'));
+    body.append(note);
+    // #304: Settings shows counts only. Transaction detail lives in Transactions.
+    // Held rows stay listed because they block approval until they're sorted out.
+    const groups = [['added', 'would be added'], ['matched', 'already recorded'], ['held', 'held'], ['pending', 'pending at the bank'], ['excluded', 'from excluded accounts']];
+    body.append(el('p', groups.map(([key, title]) => preview.rows[key].length + ' ' + title).join(' · ')));
+    if (preview.rows.held.length) {
+      const details = el('details'); details.open = true;
+      details.append(el('summary', `Held for your review · ${preview.rows.held.length}`));
+      for (const r of preview.rows.held) {
+        const line = el('p', `${r.date} · ${r.accountName} · ${r.description ?? 'No description'} · ${cash(r.value)}`);
         line.append(el('small', ' ' + r.reason, 'muted'));
         details.append(line);
-        if (key === 'excluded' || key === 'pending' || r.move) continue;
-        // Proposed budget (#181): your choice, then the merchant rule, otherwise review.
-        const b = budgetFor(r, { rules, overrides });
-        const label = el('label', b.budget ? `Budget · ${b.budget} (${b.source === 'override' ? 'your choice' : 'rule'})` : `Budget · uncategorized, ${b.reason.toLowerCase()}`, 'muted');
-        const pick = el('select');
-        pick.setAttribute('aria-label', `Budget for ${r.description ?? 'this transaction'} on ${r.date}`);
-        pick.append(new Option(b.source === 'rule' ? `Use rule · ${b.budget}` : 'Leave for review', ''));
-        for (const n of names) pick.append(new Option(n, n, false, overrides[rowKey(r)] === n));
-        pick.onchange = () => { if (pick.value) overrides[rowKey(r)] = pick.value; else delete overrides[rowKey(r)]; budgetsChanged = true; render(); };
-        label.append(pick);
-        details.append(label);
       }
       body.append(details);
     }
@@ -123,18 +116,6 @@ export function mountBankPreview(host, data, feed, { saveMapping, saveBudgets, s
       save.disabled = false;
     };
     actions.append(save);
-  }
-  if (saveBudgets && !sample) {
-    const keep = el('button', 'Save budget choices');
-    keep.type = 'button';
-    keep.className = 'btn';
-    keep.onclick = async () => {
-      if (!budgetsChanged) { status.textContent = 'No budget changes to save.'; return; }
-      keep.disabled = true;
-      status.textContent = (await saveBudgets({ ...overrides })) ? 'Could not save budget choices. Reload and try again.' : 'Budget choices saved. No balances changed.';
-      keep.disabled = false;
-    };
-    actions.append(keep);
   }
   const discard = el('button', 'Discard preview');
   discard.type = 'button';

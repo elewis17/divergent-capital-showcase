@@ -892,3 +892,11 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
 @media (max-width:699px){
   body .frame .section-index,body .section-index{position:static;padding-right:28px;-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent)}
 }
+.m-txn .provenance{display:block;font-size:.72rem;overflow-wrap:anywhere;margin-top:2px}
+.m-rule-form{display:grid;gap:10px}
+.m-rule-form label{display:grid;gap:4px;font-size:.9rem}
+.m-rule-form label[hidden]{display:none}
+.m-rule-form input,.m-rule-form select{width:100%;min-height:44px;font:inherit;padding:8px 10px;border:1px solid var(--dc-muted);border-radius:10px;background:transparent;color:inherit;box-sizing:border-box}
+.m-rule-form .btn{justify-self:start}
+.m-rule-actions{display:flex;gap:16px;padding:2px 0 8px}
+.m-hide{margin-left:8px;font-size:.78rem}

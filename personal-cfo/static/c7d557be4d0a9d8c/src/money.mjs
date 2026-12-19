@@ -8,7 +8,7 @@
 //
 // Sign convention follows the Rocket Money export: positive is money out.
 
-import { cleanCategory, isRawCode } from './categories.mjs';
+import { HOUSEHOLD_CHOICES, cleanCategory, excludedFromSpending, isRawCode } from './categories.mjs';
 import { merchantKey, rowKey } from './merchant-rules.mjs';
 import { countedSpending } from './engine.mjs';
 
@@ -23,6 +23,31 @@ const cents = value => Math.round(Number(value) * 100);
 // Ops: name contains / exactly; amount is (Rocket Money's wording) or exactly, both compare the
 // absolute amount to the cent; date after. A rule whose action is unknown is kept but never applied.
 
+// When several rules match, the most specific wins (#295): more conditions first, then an
+// exact name over a partial one, then the longer name. Ties keep your rule order.
+export function ruleScore(rule) {
+  return (rule.conditions ?? []).reduce((n, c) => n + 100 + (c.op === 'exactly' ? 20 : 0) + Math.min(String(c.value ?? '').length, 19), 0);
+}
+export function bestRule(rules, row) {
+  let best = null, score = -1;
+  for (const r of rules ?? []) if (matchRule(r, row)) { const s = ruleScore(r); if (s > score) { best = r; score = s; } }
+  return best;
+}
+
+// Rules that disagree on a transaction you actually have: same row, different categories.
+export function ruleConflicts(data) {
+  const rules = data?.ledger?.rocketRules ?? [], seen = new Map();
+  for (const row of data?.ledger?.rows ?? []) {
+    const hits = rules.filter(r => matchRule(r, row));
+    if (new Set(hits.map(r => r.category)).size < 2) continue;
+    const winner = bestRule(rules, row);
+    const key = hits.map(r => rules.indexOf(r)).sort((a, b) => a - b).join(',');
+    if (!seen.has(key)) seen.set(key, { rules: hits, winner, example: row.description || null, count: 0 });
+    seen.get(key).count++;
+  }
+  return [...seen.values()];
+}
+
 export function matchRule(rule, row) {
   if (!rule?.category || rule.unknown || !rule.conditions?.length) return false;
   // Rules match the cleaned merchant name or the bank's original text, since Rocket Money
@@ -32,6 +57,7 @@ export function matchRule(rule, row) {
   return rule.conditions.every(({ field, op, value }) => {
     const want = String(value).trim().toLowerCase();
     if (field === 'name') return names.some(name => op === 'exactly' ? name === want : name.includes(want));
+    if (field === 'account') return String(row.name ?? '').trim().toLowerCase() === want;
     if (field === 'amount') return Number.isFinite(Number(value)) && Math.abs(cents(row.value)) === Math.abs(cents(value));
     if (field === 'date') return op === 'after' && String(row.date) > String(value);
     return false;
@@ -77,6 +103,12 @@ export function parseRocketRules(text) {
 const leadingNumber = text => String(text ?? '').match(/^\s*(\d+)\b/)?.[1];
 
 // Property names come from the household's own data, never from code.
+// A transfer is your own when the same amount leaves another of your accounts within 3 days.
+function ownTransfer(row, ledger) {
+  const day = d => Date.parse(String(d).slice(0, 10)) / 864e5;
+  return (ledger?.rows ?? []).some(r => r !== row && r.name !== row.name && cents(r.value) === -cents(row.value) && Math.abs(day(r.date) - day(row.date)) <= 3);
+}
+
 export function propertyNames(data) {
   const names = [...(data?.propertyCashPlans ?? []).map(p => p.name), ...(data?.properties ?? []).map(p => p.name)];
   return [...new Set(names.filter(Boolean))];
@@ -108,17 +140,33 @@ const moveLabel = c => !c || isRawCode(c) ? 'Transfer' : c;
 // Anything left needs your tag. Transfers are moves, never spending or income.
 export function tagFor(row, data, extra = {}) {
   const ledger = { ...data?.ledger, ...extra };
-  if (isMove(row)) return { budget: null, category: moveLabel(row.category), tag: null, source: 'move' };
   // Raw Plaid codes never show: they map to an approved category or need a tag (#289).
+  // Hidden transactions stay listed under Hidden but leave every total (#303).
+  if (ledger.hiddenRows?.[rowKey(row)]) return { budget: null, category: null, tag: null, source: 'hidden' };
   const finish = (raw, source, tag = null, budget = null) => {
-    const category = cleanCategory(raw);
+    let category = cleanCategory(raw);
+    // Renamed, merged or deleted on the Categories screen (#302). Deleted means needs a tag.
+    if (category && Object.hasOwn(ledger.categoryMap ?? {}, category)) category = ledger.categoryMap[category];
     if (!category) return { budget: null, category: null, tag: null, source: 'review' };
     return { budget: budget ?? budgetFor(category, data, ledger.budgetGroups), category, tag, source };
   };
   const override = ledger.categoryOverrides?.[rowKey(row)];
   if (override) return typeof override === 'string' ? finish(override, 'you') : finish(override.category, 'you', override.tag ?? null, override.budget);
-  const rule = (ledger.rocketRules ?? []).find(r => matchRule(r, row));
-  if (rule) return TRANSFER.test(rule.category) ? { budget: null, category: rule.category, tag: null, source: 'move' } : finish(rule.category, 'rule', rule.tag);
+  const rule = bestRule(ledger.rocketRules, row);
+  if (rule) return TRANSFER.test(rule.category) ? { budget: null, category: rule.category, tag: null, source: 'move' } : finish(rule.category, 'rule', rule.tag, rule.budget ?? null);
+  // A transfer is decided after your own tags and rules, so a rule can correct one the bank
+  // locked as a transfer, like rent arriving by transfer (#294).
+  // Money in on a rental's account is that property's rent (#294), and money in on Financial
+  // Freedom is basement rent (#306), even when the bank calls it a transfer. A transfer only stays a
+  // move when the other side shows up on one of your own accounts.
+  const inflow = Number(row.value) < 0, account = String(row.name ?? '').toLowerCase();
+  const property = inflow && propertyNames(data).find(n => n.toLowerCase() === account);
+  const basement = inflow && account === 'financial freedom';
+  if ((property || basement) && !(isMove(row) && ownTransfer(row, ledger))) {
+    const source = isMove(row) ? 'account-transfer' : 'account';
+    return property ? { budget: property, category: 'Rental income', tag: null, source } : { budget: BUSINESS, category: 'Basement rent', tag: null, source };
+  }
+  if (isMove(row)) return { budget: null, category: moveLabel(row.category), tag: null, source: 'move' };
   const merchant = [row.description, row.bankName].map(merchantKey).filter(Boolean).map(k => ledger.merchantRules?.[k]).find(m => m && cleanCategory(typeof m === 'string' ? m : m.category));
   if (merchant) return typeof merchant === 'string' ? finish(merchant, 'merchant') : finish(merchant.category, 'merchant', null, merchant.budget);
   // Rocket Money already filed it. A refund or one-time deposit still keeps its category here;
@@ -132,6 +180,12 @@ export function categoriesByBudget(data, rows = data?.ledger?.rows ?? []) {
   const add = (budget, category) => { if (budget && category && out[budget]) out[budget].add(category); };
   for (const r of rows) { const t = tagFor(r, data); add(t.budget, t.category); }
   for (const r of data?.ledger?.rocketRules ?? []) if (cleanCategory(r.category) && !TRANSFER.test(r.category)) add(budgetFor(r.category, data), r.category);
+  // Approved household categories, income and non-spending homes are always offered (#294).
+  for (const c of HOUSEHOLD_CHOICES) add(HOUSEHOLD, c);
+  for (const p of propertyNames(data)) add(p, 'Rental income');
+  add(BUSINESS, 'Basement rent');
+  for (const c of data?.ledger?.customCategories ?? []) add(HOUSEHOLD, c);
+  for (const set of Object.values(out)) for (const old of Object.keys(data?.ledger?.categoryMap ?? {})) set.delete(old);
   for (const s of data?.spending ?? []) if (s.review !== 'excluded') add(HOUSEHOLD, s.name);
   return Object.fromEntries(Object.entries(out).map(([b, set]) => [b, [...set].sort((x, y) => x.localeCompare(y))]));
 }
@@ -164,7 +218,7 @@ export function periodRange(period, today) {
 // lines are left out (business shows in Budget). Untagged spending stays visible as "Needs tag".
 export function spendingSummary(data, rows, { from, to }) {
   const lines = new Map(), largest = [];
-  let total = 0, untagged = 0, transfers = 0, business = 0, out = 0, refunds = 0;
+  let total = 0, untagged = 0, transfers = 0, business = 0, out = 0, refunds = 0, excluded = 0;
   const inPeriod = taggedRows(data, rows).filter(({ row }) => row.date >= from && row.date <= to && row.kind !== 'balance');
   // Money in only nets against a category that also has spending (a refund). Pay and other
   // income never count as negative spending.
@@ -173,7 +227,10 @@ export function spendingSummary(data, rows, { from, to }) {
   for (const { row, tag } of inPeriod) {
     const amount = Number(row.value);
     if (tag.source === 'move') { transfers++; continue; }
+    if (tag.source === 'hidden') continue;
     if (tag.budget && tag.budget !== HOUSEHOLD) { business++; continue; }
+    // Income, reimbursements and security deposits are never spending (#294).
+    if (excludedFromSpending(tag.category)) { excluded++; continue; }
     if (amount < 0 && !spent.has(tag.category)) continue;
     const name = tag.category ?? 'Needs tag';
     if (!tag.category) untagged += amount;
@@ -184,7 +241,7 @@ export function spendingSummary(data, rows, { from, to }) {
   }
   const sorted = [...lines].filter(([, v]) => cents(v) > 0).sort((a, b) => b[1] - a[1])
     .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : null }));
-  return { total, out, refunds, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business };
+  return { total, out, refunds, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business, excluded };
 }
 
 // ---------- Budget (the monthly plan, business first) ----------
@@ -320,4 +377,21 @@ export function statements(data, position) {
   const netChange = operating == null ? null : operating - invest;
   return { business, home, pay, spent, surplus, costs, transfers, operating, pools, sweepMonth, rentalProfit, netChange,
     poolTotal: total(pools.map(p => p.value)) };
+}
+
+// Rename, merge or delete a category everywhere it's used (#302). Rename and merge are the same
+// move: old name to new. Delete sends its transactions back to Needs tag.
+export function changeCategory(ledger = {}, from, to) {
+  const next = { ...ledger, categoryMap: { ...ledger.categoryMap, [from]: to ?? null } };
+  for (const [k, v] of Object.entries(next.categoryMap)) if (v === from) next.categoryMap[k] = to ?? null;
+  if (to) delete next.categoryMap[to];
+  const swap = v => typeof v === 'string' ? (v === from ? to : v) : v && v.category === from ? { ...v, category: to } : v;
+  if (to) {
+    next.rocketRules = (ledger.rocketRules ?? []).map(r => r.category === from ? { ...r, category: to } : r);
+    next.categoryOverrides = Object.fromEntries(Object.entries(ledger.categoryOverrides ?? {}).map(([k, v]) => [k, swap(v)]));
+    next.merchantRules = Object.fromEntries(Object.entries(ledger.merchantRules ?? {}).map(([k, v]) => [k, swap(v)]));
+  }
+  next.customCategories = (ledger.customCategories ?? []).filter(c => c !== from);
+  if (to && !(ledger.customCategories ?? []).includes(to)) next.customCategories.push(to);
+  return next;
 }

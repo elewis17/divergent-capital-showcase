@@ -8,7 +8,7 @@ import { datedPosition, monthLabel } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
 import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
-  parseRocketRules, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements } from '../../src/money.mjs';
+  parseRocketRules, ruleConflicts, changeCategory, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements } from '../../src/money.mjs';
 import { BASEMENT_RULE, cashPools, costGapNote, costGaps, householdBridge, takeHome } from '../../src/plan-facts.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
@@ -73,18 +73,29 @@ export function chip(tag, data, key) {
   const palette = budgets(data);
   const colour = tag.source === 'review' ? 'review' : tag.source === 'move' ? 'move' : String(Math.max(0, palette.indexOf(tag.budget)) % 6);
   const label = tag.source === 'review' ? 'Needs tag' : tag.source === 'move' ? 'Transfer · not spending' : tag.budget + ' · ' + tag.category;
-  const hint = tag.source === 'review' ? 'choose budget + category' : tag.source === 'move' ? '' : 'tap tag to change';
+  const hint = tag.source === 'review' ? 'choose budget + category' : tag.source === 'move' ? 'tap if this is rent or income' : 'tap tag to change';
   const button = '<button type="button" class="chip" data-colour="' + colour + '"' + (key ? ' data-tag-key="' + escape(key) + '"' : '') +
-    (tag.source === 'move' ? ' disabled' : '') + '>' + escape(label) + (tag.tag ? ' · ' + escape(tag.tag) : '') + '</button>';
+    '>' + escape(label) + (tag.tag ? ' · ' + escape(tag.tag) : '') + '</button>';
   return button + (hint ? '<span class="hint">' + hint + '</span>' : '');
 }
 
-function transactionRow({ row, tag }, data, selectable) {
+// Where a transaction came from and why it has its tag (#293). The raw bank code is shown as
+// source detail only, never as a category.
+const TAG_SOURCE = { hidden: 'Hidden · not counted', you: 'Set by you', rule: 'Rocket Money rule', merchant: 'Merchant rule', move: 'Transfer · a rule or your tag can change it', review: 'Needs tag', account: 'Rent by account (rental or Financial Freedom)', 'account-transfer': 'Rent by account · arrived as a transfer with no match on your accounts. Hide or retag if it isn\'t rent' };
+export function provenance(row, tag) {
+  const from = tag.source === 'rocket money' ? (row.source === 'Plaid' ? 'Bank category' : 'Rocket Money category') : TAG_SOURCE[tag.source] ?? tag.source;
+  const bits = [row.name ? 'Account · ' + row.name : null, 'Tag · ' + from, row.source ? 'Source · ' + row.source : null,
+    row.bankName ? 'Bank text · ' + row.bankName : null, row.category && /_/.test(row.category) ? 'Bank code · ' + row.category : null].filter(Boolean);
+  return '<small class="provenance" data-provenance>' + bits.map(escape).join(' · ') + '</small>';
+}
+
+function transactionRow({ row, tag }, data, selectable, hideable = selectable) {
   const key = rowKey(row);
   return '<div class="m-txn" data-row-key="' + escape(key) + '" data-merchant="' + escape(merchantKey(row.description)) + '">' +
     (selectable ? '<label class="pick"><input type="checkbox" data-pick aria-label="Select ' + escape(row.description || 'transaction') + '"></label>' : '') +
     '<span class="who"><span class="name">' + escape(row.description || 'No merchant name') + '</span><small>' + escape(formatDate(row.date)) +
-    (row.note ? ' · ' + escape(row.note) : '') + '</small><span class="tags">' + chip(tag, data, key) + '</span></span>' +
+    (row.note ? ' · ' + escape(row.note) : '') + '</small><span class="tags">' + chip(tag, data, key) + '</span>' + provenance(row, tag) +
+    (hideable ? '<button type="button" class="quiet-link m-hide" data-hide-key="' + escape(key) + '">' + (tag.source === 'hidden' ? 'Unhide' : 'Hide') + '</button>' : '') + '</span>' +
     '<b>' + escape(formatMoney(-row.value, { statement: true })) + '</b></div>';
 }
 
@@ -171,24 +182,30 @@ function inGroup({ row, tag }, group, data) {
 }
 
 export function transactionsScreen({ data, url, params, signedIn }) {
-  const view = ['recent', 'rules'].includes(params?.get('view')) ? params.get('view') : 'review';
+  const view = ['recent', 'rules', 'hidden'].includes(params?.get('view')) ? params.get('view') : 'review';
   const budget = params?.get('budget') || null, category = params?.get('category') || null;
   const group = ['bills', 'spending', 'out', 'in', 'expenses'].includes(params?.get('group')) ? params.get('group') : null;
   const all = taggedRows(data);
   const review = all.filter(item => item.tag.source === 'review');
   // Audit item 30: with nothing imported, "0 need you" would read as "all tagged".
-  const tabs = [['review', all.length ? 'Need you · ' + review.length : 'Need you · nothing imported'], ['recent', 'Recent'], ['rules', 'Rules']];
+  const hidden = all.filter(item => item.tag.source === 'hidden');
+  const tabs = [['review', all.length ? 'Need you · ' + review.length : 'Need you · nothing imported'], ['recent', 'Recent'], ['rules', 'Rules'], ...(hidden.length ? [['hidden', 'Hidden · ' + hidden.length]] : [])];
   const chips = '<div class="m-chips" role="navigation" aria-label="Transaction views">' + tabs.map(([key, label]) =>
     '<a href="' + url('/transactions?view=' + key) + '"' + (key === view && !budget && !category ? ' aria-current="page"' : '') + '>' + escape(label) + '</a>').join('') + '</div>';
   const filtered = budget || category;
   if (!all.length && view !== 'rules' && !filtered) return chips + card('Transactions', '<p class="copy">No transactions are imported yet, so what needs tagging is unknown. Connect a bank or import the Rocket Money export in Settings.</p>' +
     '<a class="quiet-link" href="' + url('/inputs#ledger') + '">Open the account ledger</a>');
-  if (view === 'rules') return chips + rulesView(data, signedIn);
+  if (view === 'rules') return chips + rulesView(data, signedIn || data.ledger?.sample, params);
+  if (view === 'hidden') return chips + card('Hidden · left out of every total', hidden.map(i => transactionRow(i, data, false, signedIn || data.ledger?.sample)).join('') || '<p class="copy">Nothing hidden.</p>');
   const editable = signedIn || data.ledger?.sample;
+  const start = /^\d{4}-\d{2}-\d{2}$/.test(params?.get('start') ?? '') ? params.get('start') : null;
+  const end = /^\d{4}-\d{2}-\d{2}$/.test(params?.get('end') ?? '') ? params.get('end') : null;
   if (budget || category) {
     const list = budget === '*transfer' ? all.filter(i => i.tag.source === 'move') :
       filterRows(all, { budget: budget === '*business' ? null : budget, category }).filter(i => budget !== '*business' || (i.tag.budget && i.tag.budget !== HOUSEHOLD))
-        .filter(i => !group || inGroup(i, group, data));
+        .filter(i => !group || inGroup(i, group, data))
+        // A drill-down keeps the period it came from (#296).
+        .filter(i => (!start || String(i.row.date) >= start) && (!end || String(i.row.date) <= end));
     const lineName = params.get('line');
     const title = budget === '*transfer' ? 'Transfers · not income or spending' : budget === '*business' ? 'Business and rentals' + (group ? ' · ' + { in: 'Money in', out: 'Money out', expenses: 'Expenses, not mortgage' }[group] : '') :
       [budget, category ?? (group ? lineName ?? { bills: 'Bills & utilities', spending: 'Spending', out: 'Money out' }[group] : null)].filter(Boolean).join(' · ');
@@ -197,14 +214,14 @@ export function transactionsScreen({ data, url, params, signedIn }) {
     // Signed the same way as the rows and the planned amount: money out is negative.
     const actual = list.reduce((n, i) => n - (Number(i.row.value) || 0), 0);
     const dates = all.map(i => String(i.row.date ?? '')).filter(Boolean).sort();
-    const span = dates.length ? formatDate(dates[0]) + ' to ' + formatDate(dates.at(-1)) : '';
+    const span = start ? '' : dates.length ? formatDate(dates[0]) + ' to ' + formatDate(dates.at(-1)) : '';
     const context = '<div class="m-chips m-filter" role="group" aria-label="Filter"><span aria-current="true">Filter · ' + escape(title) + '</span>' +
       '<a href="' + url('/transactions?view=recent') + '" aria-label="Clear filter">Clear ✕</a></div>' +
       (sourceName ? '<a class="quiet-link m-back" href="' + url(sourcePath) + '">← Back to ' + escape(sourceName) + '</a>' : '') +
       card('From ' + (sourceName ?? 'a link') + (lineName ? ' · ' + lineName : ''), [
         planned ? line('Planned', 'Monthly plan, as shown on ' + (sourceName ?? 'the source screen'), planned) : '',
         // Muse finding 9 on task #250: say which dates Actual covers, since Planned is a full month.
-        line('Actual · listed below', (list.length ? list.length + ' transaction' + (list.length === 1 ? '' : 's') : 'None in the imported transactions') +
+        line('Actual · listed below · ' + (start ? formatDate(start) + ' to ' + formatDate(end ?? start) : 'all imported dates'), (list.length ? list.length + ' transaction' + (list.length === 1 ? '' : 's') : 'None in the imported transactions') +
           (span ? ' · imported ' + span + (planned ? ', so compare with a full month carefully' : '') : ''),
           !all.length ? 'Unknown · nothing imported' : list.length ? formatMoney(actual) : '$0 · verified none')].join(''));
     if (!all.length) return chips + context + card(title, '<p class="copy">No transactions are imported yet, so there\'s nothing to compare with the plan. Connect a bank or import the Rocket Money export in Settings.</p>' +
@@ -212,7 +229,7 @@ export function transactionsScreen({ data, url, params, signedIn }) {
     return chips + context + card(title, (list.length ? list.slice(0, 100).map(i => transactionRow(i, data, editable)).join('') :
       '<p class="copy">No transactions are tagged ' + escape(title) + ' yet.</p>') + '<a class="quiet-link" href="' + url('/transactions?view=recent') + '">Show all transactions</a>') + editor(editable);
   }
-  const recent = all.filter(i => i.tag.source !== 'review').slice(0, 50);
+  const recent = all.filter(i => i.tag.source !== 'review' && i.tag.source !== 'hidden').slice(0, 50);
   return chips + (view === 'review' ? card('Review', review.length ? review.slice(0, 50).map(i => transactionRow(i, data, editable)).join('') :
     '<p class="copy">Every transaction has a tag.</p>') : '') +
     card('Recent', recent.length ? recent.map(i => transactionRow(i, data, editable)).join('') : '<p class="copy">Nothing tagged yet.</p>') +
@@ -220,17 +237,55 @@ export function transactionsScreen({ data, url, params, signedIn }) {
 }
 
 function describe(rule) {
-  const part = c => c.field === 'name' ? 'Name ' + (c.op === 'exactly' ? 'is' : 'contains') + ' "' + c.value + '"' :
+  const part = c => c.field === 'name' ? 'Name ' + (c.op === 'exactly' ? 'is' : 'contains') + ' "' + c.value + '"' : c.field === 'account' ? 'account ' + c.value :
     c.field === 'amount' ? 'amount ' + formatMoney(c.value) : 'after ' + c.value;
   return (rule.conditions ?? []).map(part).join(' and ');
 }
 
-function rulesView(data, signedIn) {
+// Rules editor (#301): create, edit or delete a rule from the screen.
+function ruleForm(data, params) {
+  const accounts = [...new Set((data.ledger?.rows ?? []).map(r => r.name).filter(Boolean))].sort();
+  const groups = categoriesByBudget(data);
+  const opt = (v, label = v) => '<option value="' + escape(v) + '">' + escape(label) + '</option>';
+  return card('Add or edit a rule', '<form id="rule-form" data-rule-form class="m-rule-form" onsubmit="return false">' +
+    '<input type="hidden" data-rule-index value="">' +
+    '<label>Name<select data-rule-op>' + opt('contains') + opt('exactly', 'is exactly') + '</select></label>' +
+    '<label>Text<input type="text" data-rule-name value="' + escape(params?.get('name') ?? '') + '" placeholder="e.g. Venmo"></label>' +
+    '<label>Amount (optional)<input type="text" inputmode="decimal" data-rule-amount placeholder="Any amount"></label>' +
+    '<label>Account (optional)<select data-rule-account>' + opt('', 'Any account') + accounts.map(a => opt(a)).join('') + '</select></label>' +
+    '<label>Budget<select data-rule-budget>' + budgets(data).map(b => opt(b)).join('') + '</select></label>' +
+    '<label>Category<select data-rule-category>' + (groups[budgets(data)[0]] ?? []).map(c => opt(c)).join('') + '</select></label>' +
+    '<script type="application/json" data-rule-groups>' + JSON.stringify(groups).replace(/</g, '\\u003c') + '</script>' +
+    '<button type="button" class="btn primary" data-rule-save>Save rule</button> <button type="button" class="btn" data-rule-reset>Clear</button>' +
+    '<p role="status" data-rule-status></p></form>');
+}
+
+// Category manager (#302): add, rename, merge or delete.
+function categoryManager(data) {
+  const used = new Map();
+  for (const { tag } of taggedRows(data)) if (tag.category && tag.source !== 'move' && tag.source !== 'hidden') used.set(tag.category, (used.get(tag.category) ?? 0) + 1);
+  const all = [...new Set([...Object.values(categoriesByBudget(data)).flat(), ...used.keys()])].sort((a, b) => a.localeCompare(b));
+  const opt = c => '<option value="' + escape(c) + '">' + escape(c) + (used.get(c) ? ' · ' + used.get(c) : '') + '</option>';
+  return card('Categories', '<form data-cat-form class="m-rule-form" onsubmit="return false">' +
+    '<label>Category<select data-cat-from>' + all.map(opt).join('') + '</select></label>' +
+    '<label>Change<select data-cat-action><option value="rename">Rename to</option><option value="merge">Merge into</option><option value="delete">Delete</option></select></label>' +
+    '<label data-cat-to-wrap>New name<input type="text" data-cat-to></label>' +
+    '<label data-cat-into-wrap hidden>Into<select data-cat-into>' + all.map(opt).join('') + '</select></label>' +
+    '<button type="button" class="btn primary" data-cat-apply>Apply</button>' +
+    '<label>Add a category<input type="text" data-cat-new placeholder="New category name"></label><button type="button" class="btn" data-cat-add>Add</button>' +
+    '<p role="status" data-cat-status></p></form>');
+}
+
+function rulesView(data, signedIn, params) {
   const rules = data.ledger?.rocketRules ?? [], flagged = data.ledger?.rocketFlagged ?? [];
   const merchants = Object.entries(data.ledger?.merchantRules ?? {});
-  const list = rules.length ? rules.map(r => line(describe(r), (r.tag ? r.tag + ' tag · ' : '') + budgetLabel(r.category, data), r.category)).join('') :
-    '<p class="copy">No Rocket Money rules are imported yet.</p>';
-  return card('Rocket Money rules · in order', list) +
+  const list = rules.length ? rules.map((r, i) => line(describe(r), (r.tag ? r.tag + ' tag · ' : '') + (r.budget ?? budgetLabel(r.category, data)), r.category) +
+    (signedIn ? '<div class="m-rule-actions"><button type="button" class="quiet-link" data-rule-edit="' + i + '">Edit</button><button type="button" class="quiet-link" data-rule-delete="' + i + '">Delete</button></div>' : '')).join('') :
+    '<p class="copy">No rules yet. Add one below.</p>';
+  const conflicts = ruleConflicts(data);
+  const conflictCard = conflicts.length ? card('Rules that disagree · ' + conflicts.length, '<p class="copy">The most specific rule wins. Change or remove one if the winner is wrong.</p>' +
+    conflicts.map(c => line(c.rules.map(describe).join(' · vs · '), c.count + (c.count === 1 ? ' transaction' : ' transactions') + (c.example ? ', e.g. ' + c.example : '') + ' · uses ' + c.winner.category, c.winner.category)).join('')) : '';
+  return conflictCard + card('Rules · most specific wins', list) + (signedIn ? ruleForm(data, params) + categoryManager(data) : '') +
     (flagged.length ? card('Not applied', flagged.map(r => line(r.text, r.reason, 'Flagged')).join('')) : '') +
     card('Merchant rules', merchants.length ? merchants.slice(0, 50).map(([key, value]) => line(key, 'Future transactions from this merchant', typeof value === 'string' ? value : value.category)).join('') :
       '<p class="copy">Tag a transaction and tick "future transactions" to add one.</p>') +
@@ -254,13 +309,15 @@ function editor(editable) {
     '<label>Category<select data-editor-category></select></label>' +
     '<label>Or a new category<input data-editor-new maxlength="100" autocomplete="off"></label>' +
     '<label class="toggle"><input type="checkbox" data-editor-rule> Also tag future transactions from <span data-editor-merchant>this merchant</span></label>' +
+    '<a class="quiet-link" data-editor-detail href="?view=rules">Make a detailed rule (amount or account)</a>' +
     '<p role="status" data-editor-status></p><div class="actions"><button value="cancel" class="btn">Cancel</button>' +
     '<button type="button" class="btn primary" data-editor-save>Save tag</button></div></form></dialog>';
 }
 
 // ---------- 3.4 Budget, business first ----------
 
-export function budgetScreen({ data, baseline, url, signedIn }) {
+export function budgetScreen({ data, baseline, url, signedIn, sample }) {
+  const month0 = periodRange('month', today(data, sample));
   const position = datedPosition(data, baseline) ?? baseline.current;
   const business = businessPlan(position);
   const home = householdPlan(data, position);
@@ -274,6 +331,7 @@ export function budgetScreen({ data, baseline, url, signedIn }) {
     if (budget) q.set('budget', budget);
     if (category) q.set('category', category);
     if (group) q.set('group', group);
+    q.set('start', month0.from); q.set('end', month0.to);
     q.set('from', 'budget');
     return url('/transactions?' + q.toString());
   };
@@ -325,10 +383,10 @@ export function spendingScreen({ data, sample, url, params }) {
     (dated.length ? ' Imported transactions run from ' + escape(formatDate(dated[0]) + ' to ' + formatDate(dated.at(-1))) + '.' : '') + '</p>');
   return chips + card(label, donut(s) + '<p class="copy">' + escape(formatDate(range.from) + ' to ' + formatDate(range.to)) + '</p>') +
     card('Household only · business shown in Budget', s.lines.length ? s.lines.map(l => line(l.category, '', money(l.amount) + ' · ' + formatPercent(l.share),
-      url('/transactions?' + new URLSearchParams(l.category === 'Needs tag' ? { view: 'review' } : { budget: HOUSEHOLD, category: l.category })))).join('') :
+      url('/transactions?' + new URLSearchParams(l.category === 'Needs tag' ? { view: 'review' } : { budget: HOUSEHOLD, category: l.category, start: range.from, end: range.to })))).join('') :
       '<p class="copy">No household spending in this period.</p>') +
     // Muse finding 3 on task #250: show how this total lines up with Budget's household Actual.
-    card('How this matches Budget', line('Household money out', 'Same transactions as Budget → Household total → Actual', money(s.out), url('/transactions?' + new URLSearchParams({ budget: HOUSEHOLD, group: 'out', from: 'budget' }))) +
+    card('How this matches Budget', line('Household money out', 'Same transactions as Budget → Household total → Actual', money(s.out), url('/transactions?' + new URLSearchParams({ budget: HOUSEHOLD, group: 'out', from: 'budget', start: range.from, end: range.to }))) +
       line('− Refunds', 'Money back in a category you also spent in', s.refunds > 0 ? '−' + money(s.refunds) : '$0 · verified none') +
       line('= Household spending', label + (s.untagged ? ' · includes ' + money(s.untagged) + ' that needs a tag' : ''), money(s.total), null, true) +
       '<p class="copy">Business costs (rentals) and transfers are left out here and shown in Budget\'s P&amp;L. Budget compares a full month; this screen shows ' + escape(label.toLowerCase()) + ' so far.</p>') +
@@ -440,6 +498,85 @@ export function bindMoney(document, { data, stub, signedIn }) {
       document.querySelector('[data-bills-status]').textContent = 'Could not save. Reload and try again.'; bills.disabled = false;
     } else location.reload();
   };
+  if (live) bindControls(document, stub);
+}
+
+// #301-#303: hide rows, edit rules and manage categories from the screen.
+function bindControls(document, stub) {
+  const save = async (ledger, status) => {
+    if (await stub.saveLedger(ledger)) { if (status) status.textContent = 'Could not save. Reload and try again.'; return false; }
+    location.reload(); return true;
+  };
+  for (const b of document.querySelectorAll('[data-hide-key]')) b.onclick = async event => {
+    event.preventDefault(); event.stopPropagation(); b.disabled = true;
+    const ledger = { ...stub.data().ledger }, hidden = { ...(ledger.hiddenRows ?? {}) };
+    if (hidden[b.dataset.hideKey]) delete hidden[b.dataset.hideKey]; else hidden[b.dataset.hideKey] = true;
+    if (!await save({ ...ledger, hiddenRows: hidden })) b.disabled = false;
+  };
+  const form = document.querySelector('[data-rule-form]');
+  if (form) {
+    const q = sel => form.querySelector(sel), groups = JSON.parse(q('[data-rule-groups]').textContent || '{}');
+    const fill = (want) => {
+      const list = groups[q('[data-rule-budget]').value] ?? [];
+      q('[data-rule-category]').innerHTML = list.map(c => '<option>' + escape(c) + '</option>').join('');
+      if (want && list.includes(want)) q('[data-rule-category]').value = want;
+    };
+    q('[data-rule-budget]').onchange = () => fill(); fill();
+    const status = q('[data-rule-status]');
+    q('[data-rule-reset]').onclick = () => { form.reset(); q('[data-rule-index]').value = ''; fill(); status.textContent = ''; };
+    for (const b of document.querySelectorAll('[data-rule-edit]')) b.onclick = () => {
+      const rule = (stub.data().ledger.rocketRules ?? [])[Number(b.dataset.ruleEdit)]; if (!rule) return;
+      const cond = f => rule.conditions.find(c => c.field === f);
+      q('[data-rule-index]').value = b.dataset.ruleEdit;
+      q('[data-rule-op]').value = cond('name')?.op === 'exactly' ? 'exactly' : 'contains';
+      q('[data-rule-name]').value = cond('name')?.value ?? '';
+      q('[data-rule-amount]').value = cond('amount')?.value ?? '';
+      q('[data-rule-account]').value = cond('account')?.value ?? '';
+      if (rule.budget) q('[data-rule-budget]').value = rule.budget;
+      fill(rule.category); form.scrollIntoView({ block: 'center' }); status.textContent = 'Editing rule. Save to keep changes.';
+    };
+    for (const b of document.querySelectorAll('[data-rule-delete]')) b.onclick = async () => {
+      if (!confirm('Delete this rule?')) return;
+      const ledger = { ...stub.data().ledger }, rules = [...(ledger.rocketRules ?? [])];
+      rules.splice(Number(b.dataset.ruleDelete), 1); await save({ ...ledger, rocketRules: rules });
+    };
+    q('[data-rule-save]').onclick = async () => {
+      const conditions = [], name = q('[data-rule-name]').value.trim(), amount = q('[data-rule-amount]').value.replace(/[$,\s]/g, ''), account = q('[data-rule-account]').value;
+      if (name) conditions.push({ field: 'name', op: q('[data-rule-op]').value, value: name });
+      if (amount) { if (!Number.isFinite(Number(amount))) { status.textContent = 'Amount needs to be a number.'; return; } conditions.push({ field: 'amount', op: 'exactly', value: Number(amount) }); }
+      if (account) conditions.push({ field: 'account', op: 'exactly', value: account });
+      const category = q('[data-rule-category]').value;
+      if (!conditions.length) { status.textContent = 'Add at least a name, amount or account.'; return; }
+      if (!category) { status.textContent = 'Pick a category.'; return; }
+      const ledger = { ...stub.data().ledger }, rules = [...(ledger.rocketRules ?? [])], at = q('[data-rule-index]').value;
+      const old = at === '' ? null : rules[Number(at)];
+      const rule = { ...(old ?? {}), id: old?.id ?? 'rule-' + Date.now(), conditions, budget: q('[data-rule-budget]').value, category, unknown: false };
+      delete rule.text;
+      if (old) rules[Number(at)] = rule; else rules.push(rule);
+      await save({ ...ledger, rocketRules: rules }, status);
+    };
+  }
+  const cat = document.querySelector('[data-cat-form]');
+  if (cat) {
+    const q = sel => cat.querySelector(sel), status = q('[data-cat-status]');
+    const sync = () => { const a = q('[data-cat-action]').value; q('[data-cat-to-wrap]').hidden = a !== 'rename'; q('[data-cat-into-wrap]').hidden = a !== 'merge'; };
+    q('[data-cat-action]').onchange = sync; sync();
+    q('[data-cat-apply]').onclick = async () => {
+      const from = q('[data-cat-from]').value, a = q('[data-cat-action]').value;
+      const to = a === 'delete' ? null : a === 'merge' ? q('[data-cat-into]').value : q('[data-cat-to]').value.trim();
+      if (a !== 'delete' && (!to || to === from)) { status.textContent = 'Pick a different name.'; return; }
+      const n = q('[data-cat-from]').selectedOptions[0]?.textContent.split(' · ')[1] ?? '0';
+      const say = a === 'delete' ? 'Delete ' + from + '? ' + n + ' transactions go back to Need you.' : (a === 'merge' ? 'Merge ' : 'Rename ') + from + ' into ' + to + '? ' + n + ' transactions change.';
+      if (!confirm(say)) return;
+      await save(changeCategory(stub.data().ledger, from, to), status);
+    };
+    q('[data-cat-add]').onclick = async () => {
+      const name = q('[data-cat-new]').value.trim(); if (!name) return;
+      const ledger = { ...stub.data().ledger };
+      const map = { ...(ledger.categoryMap ?? {}) }; delete map[name];
+      await save({ ...ledger, categoryMap: map, customCategories: [...new Set([...(ledger.customCategories ?? []), name])] }, status);
+    };
+  }
 }
 
 function bindEditor(document, dialog, data, stub, live) {
@@ -461,6 +598,7 @@ function bindEditor(document, dialog, data, stub, live) {
     const merchants = [...new Set(keys.map(k => merchantKey(byKey.get(k).row.description)).filter(Boolean))];
     dialog.querySelector('[data-editor-what]').textContent = keys.length === 1 ? (first.row.description || 'Transaction') + ' · ' + formatDate(first.row.date) : keys.length + ' transactions';
     dialog.querySelector('[data-editor-merchant]').textContent = merchants.length === 1 ? merchants[0] : merchants.length + ' merchants';
+    { const d = dialog.querySelector('[data-editor-detail]'); if (d) d.href = '?view=rules' + (merchants.length === 1 ? '&name=' + encodeURIComponent(merchants[0]) : '') + '#rule-form'; }
     ruleBox.checked = keys.length > 1; ruleBox.disabled = !merchants.length;
     dialog.querySelector('[data-editor-save]').textContent = keys.length === 1 ? 'Save tag' : 'Change ' + keys.length + ' transactions';
     status.textContent = live ? '' : 'Fictional preview · changes show here but aren\'t saved.';

@@ -339,10 +339,7 @@ export function bankControls(book,data,stub,live,snapshot,feed){
           const {ledger,counts,through,excluded}=bankProposal(previous,posted,mapping,snapshot,!!confirm?.checked);
           if(through)summary.append(el('p','History kept through '+through+' · '+excluded+' incoming entries excluded through that day. Reconcile late corrections separately.'));
           summary.append(el('p',counts.added+' new · '+counts.matched+' already recorded, skipped · '+counts.changed+' corrected · '+counts.removed+' removed. Changed rows need review. Saved Settings stay unchanged.'));
-          const details=el('details');
-          details.append(el('summary','Review posted rows'));
-          for(const r of ledger.rows.filter(r=>r.source==='Plaid'))details.append(el('p',r.date+' · '+observationLabel(r)+' · '+cash(r.value)+' · '+r.kind));
-          summary.append(details);
+          {const p=el('p','After approving, see each transaction in ');const a=el('a','Transactions');a.href='../transactions/';p.append(a);summary.append(p);}
           if(result.fixture){summary.append(el('p','Disposable test only. No household changes allowed.'));return;}
           button('Approve bank snapshot',async()=>{
             const error=await stub.saveLedger(ledger);
