@@ -8,9 +8,11 @@ import { datedPosition, monthLabel } from '../../src/engine.mjs';
 import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
 import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
 import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
-  parseRocketRules, ruleConflicts, changeCategory, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements } from '../../src/money.mjs';
+  parseRocketRules, ruleConflicts, changeCategory, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements, actualStatements } from '../../src/money.mjs';
 import { BASEMENT_RULE, cashPools, costGapNote, costGaps, householdBridge, takeHome } from '../../src/plan-facts.mjs';
 
+// Rentals are part of Business (#315), so pickers say so.
+const budgetName = b => b === HOUSEHOLD || b === BUSINESS ? b : 'Business · ' + b;
 const escape = value => String(value ?? '').replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[c]);
 const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
 const money = value => formatMoney(value);
@@ -254,7 +256,7 @@ function ruleForm(data, params) {
     '<label>Text<input type="text" data-rule-name value="' + escape(params?.get('name') ?? '') + '" placeholder="e.g. Venmo"></label>' +
     '<label>Amount (optional)<input type="text" inputmode="decimal" data-rule-amount placeholder="Any amount"></label>' +
     '<label>Account (optional)<select data-rule-account>' + opt('', 'Any account') + accounts.map(a => opt(a)).join('') + '</select></label>' +
-    '<label>Budget<select data-rule-budget>' + budgets(data).map(b => opt(b)).join('') + '</select></label>' +
+    '<label>Budget<select data-rule-budget>' + budgets(data).map(b => opt(b, budgetName(b))).join('') + '</select></label>' +
     '<label>Category<select data-rule-category>' + (groups[budgets(data)[0]] ?? []).map(c => opt(c)).join('') + '</select></label>' +
     '<script type="application/json" data-rule-groups>' + JSON.stringify(groups).replace(/</g, '\\u003c') + '</script>' +
     '<button type="button" class="btn primary" data-rule-save>Save rule</button> <button type="button" class="btn" data-rule-reset>Clear</button>' +
@@ -587,7 +589,7 @@ function bindEditor(document, dialog, data, stub, live) {
   const fresh = dialog.querySelector('[data-editor-new]'), ruleBox = dialog.querySelector('[data-editor-rule]');
   const status = dialog.querySelector('[data-editor-status]');
   let keys = [];
-  budgetSelect.replaceChildren(...budgets(data).map(b => new Option(b, b)));
+  budgetSelect.replaceChildren(...budgets(data).map(b => new Option(budgetName(b), b)));
   const fill = (budget, selected) => categorySelect.replaceChildren(...(groups[budget] ?? []).map(c => new Option(c, c, false, c === selected)));
   budgetSelect.onchange = () => fill(budgetSelect.value);
   const open = list => {
@@ -663,6 +665,41 @@ export function remainderLines(s) {
     line('Implied · ' + unknown[0].label, 'Net change less the known pools. Not a recorded balance', formatMoney(s.netChange - known));
 }
 
+
+// Task #297: Actual comes only from tagged transactions in the chosen period. The plan below it is
+// labelled Forecast · Assumed and is never added to, or mixed into, the Actual lines.
+function actualBlock(data, sample, url, params, view) {
+  const period = ['week', 'quarter', 'year'].includes(params?.get('period')) ? params.get('period') : 'month';
+  const range = periodRange(period, today(data, sample));
+  const chips = '<div class="m-chips" role="navigation" aria-label="Period">' + [['week', 'Week'], ['month', 'Month'], ['quarter', 'Quarter'], ['year', 'Year']].map(([key, label]) =>
+    '<a href="' + url('/statements?view=' + view + '&period=' + key) + '"' + (key === period ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div>';
+  const title = 'Actual · from transactions · ' + formatDate(range.from) + ' to ' + formatDate(range.to);
+  const a = data.ledger?.rows?.length ? actualStatements(data, data.ledger.rows, range) : null;
+  if (!a) return chips + card(title, '<p class="copy">No transactions are imported for this period, so actuals are unknown, not zero. The plan below is a forecast, not actuals.</p>');
+  const drill = (budget, category, group) => url('/transactions?' + new URLSearchParams(Object.entries({ budget, category, group, start: range.from, end: range.to }).filter(([, v]) => v)));
+  const partial = a.needsTag.partial ? '<p class="copy m-partial">Partial · some transactions still need a tag, so they are not in a line below. <a href="' + url('/transactions?view=review') + '">Tag them</a></p>' : '';
+  const net = v => planZero(v) ?? formatMoney(v);
+  if (view === 'income') {
+    return chips + card(title, [
+      line('Paychecks', 'Tagged Salary or paycheck', money(a.household.paychecks), drill(HOUSEHOLD, null, 'in')),
+      line('Other household income', 'Interest and other income', money(a.household.otherIncome)),
+      ...(a.household.notIncome ? [line('Reimbursements and deposits', 'Money in that is not income · not counted', money(a.household.notIncome))] : []),
+      line('Household spending', 'Same total as Spending', out(a.household.spending), url('/spending?period=' + period)),
+      line('Household surplus', '', net(a.household.surplus), null, true)].join('') + partial) +
+      card('Business · rentals · actual', a.properties.length ? a.properties.map(p => line(p.name, 'Rent in ' + money(p.income) + ' · mortgage ' + money(p.mortgage) + ' · expenses ' + money(p.expenses),
+        net(p.net), drill(p.name))).join('') + line('All rentals', '', net(a.rental.net), null, true) :
+        '<p class="copy">No rental transactions are tagged in this period, so rental actuals are unknown.</p>') +
+      '<p class="copy m-note">Forecast · Assumed is below. It is the plan, not what happened.</p>';
+  }
+  return chips + card(title, [
+    line('Money in · household', 'Paychecks and other income', money(a.household.income)),
+    line('Money out · household', 'Spending, refunds netted', out(a.household.spending)),
+    line('Rentals · net', 'Rent in less mortgage and expenses', net(a.rental.net)),
+    line('= Operating cash', 'Before transfers, which only move money between accounts', net(a.operating), null, true),
+    line('Transfers left out', a.transfers + ' this period', 'Excluded')].join('') + partial) +
+    '<p class="copy m-note">Forecast · Assumed is below. It is the plan, not what happened.</p>';
+}
+
 export function statementsScreen({ data, baseline, records, sample, url, params }) {
   const view = ['income', 'cash'].includes(params?.get('view')) ? params.get('view') : 'balance';
   const chips = '<div class="m-chips" role="navigation" aria-label="Statements">' + [['balance', 'Balance sheet'], ['income', 'Income'], ['cash', 'Cash flow']].map(([key, label]) =>
@@ -683,7 +720,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
   const s = statements(data, position);
   const pay = takeHome(data, position);
   const month = position && data.asOf ? formatMonth(monthLabel(data.asOf, position.month)) : null;
-  const period = month ? '<p class="copy m-period">Monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '';
+  const period = month ? '<p class="copy m-period">Forecast · Assumed · monthly plan · ' + escape(month) + (baseline.provisional ? ' · Provisional' : '') + '</p>' : '';
   const signedMoney = value => value == null ? 'Unknown' : planZero(value) ?? formatMoney(value);
   if (view === 'income') {
     const business = s.business ? card('Business', [
@@ -691,7 +728,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
       line('Expenses + mortgage + fixed', 'Mortgage includes escrow', out(s.costs), drillTo(url, '*business', null, 'out')),
       line('Business profit', costGapNote(costGaps(data)), signedMoney(s.business.profit), null, true)].join('')) :
       card('Business', '<p class="copy">Unknown. The rental and investment forecast isn\'t ready. Check Settings.</p>');
-    return chips + period + business + card('Household', [
+    return chips + actualBlock(data, sample, url, params, 'income') + period + business + card('Household', [
       line('Paycheck income', (pay.grown ? 'W-2 after tax · ' + money(pay.base) + ' in Settings, grown for this month' : 'W-2 after tax · same as Settings'), plan(s.pay), drillTo(url, HOUSEHOLD, 'Paychecks')),
       line('Bills + spending', 'Same total as Budget', out(s.spent), drillTo(url, HOUSEHOLD)),
       line('Household surplus', '', signedMoney(s.surplus), null, true)].join('')) +
@@ -700,7 +737,7 @@ export function statementsScreen({ data, baseline, records, sample, url, params 
   const transfer = t => t.value == null ? 'Unknown' :
     t.value === 0 ? (t.key === 'sweeps' || t.na ? '$0 · not applicable' : '$0 · assumed zero') : formatMoney(t.value);
   const note = s.transfers.some(t => t.nets && t.value == null) ? ' Basement rent isn\'t recorded yet. It comes in and goes straight to Financial Freedom, so it doesn\'t change the total.' : '';
-  return chips + period +
+  return chips + actualBlock(data, sample, url, params, 'cash') + period +
     // Muse finding 2 on task #250: show the paycheck so the operating total can be checked.
     card('Operating', [line('Business profit', '', s.business ? signedMoney(s.business.profit) : 'Unknown'),
       line('Paychecks (W-2) in', 'After tax', s.pay == null ? 'Unknown' : formatMoney(s.pay)),

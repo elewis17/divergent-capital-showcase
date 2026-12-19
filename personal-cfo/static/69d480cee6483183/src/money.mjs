@@ -8,7 +8,7 @@
 //
 // Sign convention follows the Rocket Money export: positive is money out.
 
-import { HOUSEHOLD_CHOICES, cleanCategory, excludedFromSpending, isRawCode } from './categories.mjs';
+import { NOT_SPENDING, HOUSEHOLD_CHOICES, cleanCategory, excludedFromSpending, isRawCode } from './categories.mjs';
 import { merchantKey, rowKey } from './merchant-rules.mjs';
 import { countedSpending } from './engine.mjs';
 
@@ -164,7 +164,10 @@ export function tagFor(row, data, extra = {}) {
   const interest = /interest/i.test(String(row.category ?? '') + ' ' + String(row.description ?? '') + ' ' + String(row.bankName ?? ''));
   const property = inflow && !interest && propertyNames(data).find(n => n.toLowerCase() === account);
   const basement = inflow && !interest && account === 'financial freedom';
-  if ((property || basement) && !(isMove(row) && ownTransfer(row, ledger))) {
+  // Your own transfer into the account (Personal → Financial Freedom, say) is never income, whether
+  // or not the bank marked it as a transfer (#315).
+  const ownWords = /\b(online |internal |account )?transfer (from|to)\b|\bxfer\b|\bfrom (checking|savings|share)\b/i.test(String(row.description ?? '') + ' ' + String(row.bankName ?? ''));
+  if ((property || basement) && !ownWords && !ownTransfer(row, ledger)) {
     const source = isMove(row) ? 'account-transfer' : 'account';
     return property ? { budget: property, category: 'Rental income', tag: null, source } : { budget: BUSINESS, category: 'Basement rent', tag: null, source };
   }
@@ -244,6 +247,48 @@ export function spendingSummary(data, rows, { from, to }) {
   const sorted = [...lines].filter(([, v]) => cents(v) > 0).sort((a, b) => b[1] - a[1])
     .map(([category, amount]) => ({ category, amount, share: total > 0 ? amount / total : null }));
   return { total, out, refunds, lines: sorted, largest: largest.sort((a, b) => b.amount - a.amount).slice(0, 3), untagged, transfers, business, excluded };
+}
+
+// ---------- Statements actuals (task #297) ----------
+// Actual income, spending and rental P&L for a period, from tagged transactions only. Forecast
+// and assumed figures never enter here. Transfers and hidden rows are left out. Money in or out
+// with no tag is counted apart as "needs a tag", never guessed into a line. No transactions in
+// the period means unknown (null), not zero.
+export function actualStatements(data, rows, { from, to }) {
+  const inPeriod = taggedRows(data, rows).filter(({ row }) => row.kind !== 'balance' && row.date >= from && row.date <= to);
+  if (!inPeriod.length) return null;
+  const c = n => Math.round(n * 100) / 100;
+  const house = spendingSummary(data, rows, { from, to });
+  let paychecks = 0, otherIncome = 0, notIncome = 0, needsTagIn = 0, needsTagOut = 0, moves = 0;
+  const props = new Map();
+  const prop = name => { if (!props.has(name)) props.set(name, { name, income: 0, mortgage: 0, expenses: 0 }); return props.get(name); };
+  for (const { row, tag } of inPeriod) {
+    const amount = Number(row.value);
+    if (tag.source === 'move') { moves++; continue; }
+    if (tag.source === 'hidden') continue;
+    if (!tag.category) { if (amount < 0) needsTagIn -= amount; else needsTagOut += amount; continue; }
+    if (tag.budget === HOUSEHOLD) {
+      // Reimbursements and security deposits come in but aren't income (#315).
+      if (amount < 0 && NOT_SPENDING.includes(tag.category)) notIncome -= amount;
+      else if (amount < 0 && excludedFromSpending(tag.category)) { if (/salary|paycheck|w2/i.test(tag.category)) paychecks -= amount; else otherIncome -= amount; }
+    } else if (tag.budget) {
+      // Every rental sits under Business. Basement rent is its own rental line (#315).
+      const p = prop(tag.budget === BUSINESS && /basement/i.test(tag.category) ? 'Basement' : tag.budget);
+      if (amount < 0) p.income -= amount;
+      else if (/mortgage/i.test(tag.category)) p.mortgage += amount;
+      else p.expenses += amount;
+    }
+  }
+  const properties = [...props.values()].map(p => ({ ...p, income: c(p.income), mortgage: c(p.mortgage), expenses: c(p.expenses), net: c(p.income - p.mortgage - p.expenses) }))
+    .sort((a, b) => a.name.localeCompare(b.name, 'en', { numeric: true }));
+  const rental = { income: c(properties.reduce((n, p) => n + p.income, 0)), mortgage: c(properties.reduce((n, p) => n + p.mortgage, 0)),
+    expenses: c(properties.reduce((n, p) => n + p.expenses, 0)) };
+  rental.net = c(rental.income - rental.mortgage - rental.expenses);
+  const income = c(paychecks + otherIncome);
+  return { from, to, household: { paychecks: c(paychecks), otherIncome: c(otherIncome), notIncome: c(notIncome), income, spending: c(house.total), refunds: c(house.refunds),
+      surplus: c(income - house.total) },
+    rental, properties, needsTag: { moneyIn: c(needsTagIn), moneyOut: c(needsTagOut), partial: needsTagIn > 0 || needsTagOut > 0 || house.untagged > 0 },
+    transfers: moves, operating: c(income - house.total + rental.net) };
 }
 
 // ---------- Budget (the monthly plan, business first) ----------
