@@ -160,8 +160,10 @@ export function tagFor(row, data, extra = {}) {
   // Freedom is basement rent (#306), even when the bank calls it a transfer. A transfer only stays a
   // move when the other side shows up on one of your own accounts.
   const inflow = Number(row.value) < 0, account = String(row.name ?? '').toLowerCase();
-  const property = inflow && propertyNames(data).find(n => n.toLowerCase() === account);
-  const basement = inflow && account === 'financial freedom';
+  // Bank interest is interest, not rent (Muse, #308).
+  const interest = /interest/i.test(String(row.category ?? '') + ' ' + String(row.description ?? '') + ' ' + String(row.bankName ?? ''));
+  const property = inflow && !interest && propertyNames(data).find(n => n.toLowerCase() === account);
+  const basement = inflow && !interest && account === 'financial freedom';
   if ((property || basement) && !(isMove(row) && ownTransfer(row, ledger))) {
     const source = isMove(row) ? 'account-transfer' : 'account';
     return property ? { budget: property, category: 'Rental income', tag: null, source } : { budget: BUSINESS, category: 'Basement rent', tag: null, source };

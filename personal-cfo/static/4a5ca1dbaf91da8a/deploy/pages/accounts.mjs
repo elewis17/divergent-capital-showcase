@@ -228,7 +228,6 @@ export function mountAccounts(data,stub,live){
   }
   book.append(message,preview);
   const rows=data.ledger?.rows??[];
-  const resolutions=new Map();
   const months=[...new Set(rows.map(r=>r.date.slice(0,7)))].sort().reverse();
   for(const month of months){
     const posted=rows.filter(r=>r.date.startsWith(month));
@@ -238,31 +237,11 @@ export function mountAccounts(data,stub,live){
     const section=el('details');
     section.append(el('summary',month+' · partial activity · household expenses '+(expenses.length?cash(actual):'Unavailable')));
     section.append(el('p','Plan '+cash(plan?.spending)+' · observed difference '+cash(plan&&expenses.length?actual-plan.spending:null)+' · reconcile before updating Settings'));
-    for(const pair of flow.paired.pairs.filter(p=>p.date.startsWith(month))) section.append(el('p',pair.date+' · '+pair.from+' → '+pair.to+' · '+cash(pair.value)));
-    for(const r of posted.filter(r=>flow.paired.pending.includes(r)||r.kind==='credit')){
-      const label=el('label','Review · '+r.date+' · '+observationLabel(r)+' · '+cash(r.value));
-      const pick=el('select');
-      pick.append(new Option('Leave pending',''),new Option('One-time · exclude from recurring','oneTime'),new Option('Confirmed internal move','settlement'));
-      if(r.value>0) pick.append(new Option('Confirmed expense','expense'));
-      else if(data.propertyCashPlans?.some(p=>p.name===r.name)) pick.append(new Option('Confirmed rent','rent'));
-      pick.onchange=()=>pick.value?resolutions.set(r.index,pick.value):resolutions.delete(r.index);
-      label.append(pick);section.append(label);
-    }
+    // #304/#308: Settings shows counts. Transaction detail and tagging live in Transactions.
+    const moves=flow.paired.pairs.filter(p=>p.date.startsWith(month)).length;
+    const open=posted.filter(r=>flow.paired.pending.includes(r)||r.kind==='credit').length;
+    const note=el('p',moves+' matched transfers · '+open+' to review in ');const go=el('a','Transactions');go.href='../transactions/';note.append(go);section.append(note);
     book.append(section);
-  }
-  if(rows.length){
-    const resolve=el('button','Approve selected classifications');
-    resolve.type='button';
-    resolve.onclick=async()=>{
-      if(!resolutions.size) return;
-      const ledger=stub.data().ledger;
-      const revision={...ledger,resolutions:{...ledger.resolutions,...Object.fromEntries(resolutions)},
-        history:[...history,{...snapshot,at:new Date().toISOString(),balances:ledger.balances??{},count:rows.length,prior:ledger.resolutions??{}}]};
-      resolve.disabled=true;
-      try{if(await stub.saveLedger(revision)) throw Error();location.reload();}
-      catch{message.textContent='Review latest ledger revision before retrying.';resolve.disabled=false;}
-    };
-    book.append(resolve);
   }
   const heading=root.querySelector(".screen-head");
   if (heading) heading.after(book); else root.prepend(book);

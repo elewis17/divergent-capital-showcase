@@ -189,7 +189,7 @@ export function transactionsScreen({ data, url, params, signedIn }) {
   const review = all.filter(item => item.tag.source === 'review');
   // Audit item 30: with nothing imported, "0 need you" would read as "all tagged".
   const hidden = all.filter(item => item.tag.source === 'hidden');
-  const tabs = [['review', all.length ? 'Need you · ' + review.length : 'Need you · nothing imported'], ['recent', 'Recent'], ['rules', 'Rules'], ...(hidden.length ? [['hidden', 'Hidden · ' + hidden.length]] : [])];
+  const tabs = [['review', all.length ? 'Need you · ' + review.length : 'Need you · nothing imported'], ['recent', 'Recent'], ['rules', 'Rules'], ['hidden', 'Hidden · ' + hidden.length]];
   const chips = '<div class="m-chips" role="navigation" aria-label="Transaction views">' + tabs.map(([key, label]) =>
     '<a href="' + url('/transactions?view=' + key) + '"' + (key === view && !budget && !category ? ' aria-current="page"' : '') + '>' + escape(label) + '</a>').join('') + '</div>';
   const filtered = budget || category;
