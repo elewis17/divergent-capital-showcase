@@ -890,7 +890,12 @@ a.m-card.m-tap .m-more{display:inline-flex;align-items:center;min-height:44px;co
    sticky sub-tabs (they were covering each other), and the row fades at the right edge so it's
    clear it scrolls. */
 @media (max-width:699px){
-  body .frame .section-index,body .section-index{position:static;padding-right:28px;-webkit-mask-image:linear-gradient(to right,#000 82%,transparent);mask-image:linear-gradient(to right,#000 82%,transparent)}
+  /* Muse #263/#266: the faded, sideways-scrolling row showed as a solid black bar on phones. The links
+     now wrap like they do on desktop: no mask, no scroll container, explicit colours. */
+  body .frame .section-index,body .section-index{position:static;flex-wrap:wrap;white-space:normal;overflow:visible;row-gap:6px;padding:8px 0;
+    background:var(--bg,var(--dc-bg,Canvas));color:var(--dc-text,CanvasText);-webkit-mask-image:none;mask-image:none}
+  body .section-index a{color:var(--dc-accent,LinkText)}
+  .section-index-wrap>summary{cursor:pointer;font-weight:600;padding:10px 0;color:var(--dc-text,CanvasText)}
 }
 .m-txn .provenance{display:block;font-size:.72rem;overflow-wrap:anywhere;margin-top:2px}
 .m-rule-form{display:grid;gap:10px}

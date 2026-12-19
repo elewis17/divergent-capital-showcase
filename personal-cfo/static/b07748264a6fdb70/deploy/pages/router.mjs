@@ -279,7 +279,15 @@ if (!gate && ['/master-data','/confidence','/inputs'].includes(route)) {
     link.textContent=title.textContent.trim().split(/ · |\n/)[0].slice(0,40);
     bar.append(link);
   }
-  if(bar.childElementCount) (main.querySelector('.subnav.inline') ?? main.querySelector('.screen-head'))?.after(bar);
+  if(bar.childElementCount){
+    // A closed disclosure on phones (open from 700px up) keeps 17 links from filling the screen (Muse #263, #266).
+    const wrap=document.createElement('details'),label=document.createElement('summary');
+    wrap.className='section-index-wrap';
+    label.textContent='On this page';
+    wrap.open=matchMedia('(min-width:700px)').matches;
+    wrap.append(label,bar);
+    (main.querySelector('.subnav.inline') ?? main.querySelector('.screen-head'))?.after(wrap);
+  }
 }
 if (url.hash) {
   const target = document.getElementById(url.hash.slice(1));

@@ -19,6 +19,19 @@ export const EXTRAPOLATED = 'extrapolated · beyond the 60-month forecast';
 // and refund deposits already recorded with a date and a net amount count, once, in their month.
 export const BONUS_NOTE = 'Excludes expected bonuses. Only bonus deposits already recorded with a date and net amount count.';
 
+// Year-end W-2 (#249): the net bonus rate is what was actually withheld over gross pay for that year.
+// No W-2, or figures that do not make sense, means no rate. It never falls back to a guess.
+export function w2NetRate(w2) {
+  if (!w2) return null;
+  const parts = [w2.federal, w2.state, w2.socialSecurity, w2.medicare];
+  if (![w2.gross, ...parts].every(v => Number.isFinite(v) && v >= 0) || !(w2.gross > 0) || !Number.isInteger(w2.year)) return null;
+  const withheld = parts.reduce((n, v) => n + v, 0);
+  return withheld > w2.gross ? null : 1 - withheld / w2.gross;
+}
+export const bonusNote = data => data?.flow?.expectedBonus
+  ? 'Includes expected net bonus · W-2 ' + data.flow.expectedBonus.year + '. Bonus deposits already recorded for the same month are never counted twice.'
+  : BONUS_NOTE;
+
 export function payoffFacts(data, baseline) {
   const target = payoffTarget(data);
   const bridge = payoffBridge(data, baseline);
@@ -29,7 +42,7 @@ export function payoffFacts(data, baseline) {
     projectedMonth, projected: label(projectedMonth), projectedExtrapolated: extrapolated(data, projectedMonth),
     gapAtTarget: bridge?.targetGap ?? null, monthsOff: bridge?.monthsOffPlan ?? null,
     pending: bridge?.pending ?? null, streams: bridge?.streams ?? null,
-    withoutSweeps: label(bridge?.withoutSweeps ?? null), bonusNote: BONUS_NOTE, bridge
+    withoutSweeps: label(bridge?.withoutSweeps ?? null), bonusNote: bonusNote(data), bridge
   };
 }
 

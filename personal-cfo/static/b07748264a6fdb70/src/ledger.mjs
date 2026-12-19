@@ -1,4 +1,5 @@
 import {pairRows} from './bank-match.mjs';
+import {w2NetRate} from './plan-facts.mjs';
 // Rocket Money exports use positive expenses. Keep classification, posted amounts, and the
 // merchant name and Rocket Money category for reconciliation and budget rules (#181).
 export function parseExport(text) {
@@ -96,6 +97,14 @@ export function approve(previous={},batch,projection={}) {
   return {...previous,balances,rows,history,originalTarget:previous.originalTarget??projection.target};
 }
 
+const MONTHS=['jan','feb','mar','apr','may','jun','jul','aug','sep','oct','nov','dec'];
+// '2030-04' or 'Apr 2030' only. Anything else has no month, so it is not placed.
+const monthOf=t=>{
+  const text=String(t??'').trim();
+  if(/^\d{4}-(0[1-9]|1[0-2])$/.test(text))return text;
+  const m=/^([A-Za-z]{3})[a-z]*\.? (\d{4})$/.exec(text),i=m?MONTHS.indexOf(m[1].toLowerCase()):-1;
+  return i<0?null:m[2]+'-'+String(i+1).padStart(2,'0');
+};
 const index=s=>Number(s?.slice(0,4))*12+Number(s?.slice(5,7));
 const plansFromInputs=(d,role)=>d.propertyCashPlans?.some(p=>p.name===role&&Number.isFinite(p.balance));
 const emergency=r=>r.kind==='emergency'||/^emergency/i.test(r.name);
@@ -176,8 +185,23 @@ export function household(raw,records,now){
   for(const event of d.ledger?.events??[]){
     payments.set(event.kind+event.date,event);
   }
+  // Expected bonus (#249): gross from the Master Data register, net by the W-2 withholding rate,
+  // counted once in its month. A bonus already recorded for that month wins; nothing else is guessed.
+  let expectedBonus=null;
+  const rate=w2NetRate(d.ledger?.w2);
+  if(rate!=null){
+    const recorded=new Set([...payments.values()].filter(p=>p.kind==='bonus').map(p=>p.date.slice(0,7)));
+    for(const [id,name,timing,amount,status] of d.planningContext?.events??[]){
+      const month=monthOf(timing);
+      if(!/bonus/i.test(name)||/gross/i.test(name)||!/^(expected|estimated|planned)$/i.test(status??'')||!month||!(amount>0)||recorded.has(month))continue;
+      const date=month+'-15',net=Math.round(amount*rate*100)/100;
+      payments.set('bonus'+date,{id,date,kind:'bonus',amount:net,expected:true,w2Year:d.ledger.w2.year});
+      expectedBonus={year:d.ledger.w2.year,rate,month};
+      recorded.add(month);
+    }
+  }
   const unknownReserves=(d.reserves??[]).some(r=>!emergency(r)&&(!Number.isFinite(r.balance)||!Number.isFinite(r.target)));
-  d.flow={...book,today,start,anchor,partial,unknownReserves,unverified,asset,basement,properties,paired,payments:[...payments.values()],
+  d.flow={...book,expectedBonus,today,start,anchor,partial,unknownReserves,unverified,asset,basement,properties,paired,payments:[...payments.values()],
     fund:balances['Financial Freedom'],rentalSubtotal:position.find(([id,name])=>id==='A02'&&/rental/i.test(name))?.[2],
     missingDistribution:unverified.length>0,
     travel:d.ledger?.travelMonthly,expense:d.ledger?.expenseMonthly};

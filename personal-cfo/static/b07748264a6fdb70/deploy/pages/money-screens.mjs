@@ -9,6 +9,7 @@ import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/f
 import { merchantKey, rowKey } from '../../src/merchant-rules.mjs';
 import { HOUSEHOLD, BUSINESS, accountPurpose, budgets, businessPlan, categoriesByBudget, filterRows, householdPlan,
   parseRocketRules, ruleConflicts, changeCategory, periodRange, rentalPurpose, spendingSummary, tagFor, taggedRows, balanceSheet, statements, actualStatements } from '../../src/money.mjs';
+import { reconcileChecks } from '../../src/reconcile-checks.mjs';
 import { BASEMENT_RULE, cashPools, costGapNote, costGaps, householdBridge, takeHome } from '../../src/plan-facts.mjs';
 
 // Rentals are part of Business (#315), so pickers say so.
@@ -166,7 +167,14 @@ export function accountsScreen({ data, sample, records, url, banking }) {
   const reconcile = card('How the totals add up', pools.lines.map(l => line(l.label, l.sub, l.value == null ? 'Unknown' : money(l.value), null, l.total)).join('') +
     '<p class="copy">These are the cash definitions every screen uses. ' + escape(BASEMENT_RULE) +
     (other.length ? ' Not in All cash: ' + escape(other.map(e => e.name).join(', ')) + '. Reserves, investments and retirement are counted in net worth, not as spendable cash.' : '') + '</p>');
-  return head + card('Accounts', main.map(entryLine).join('')) + reconcile +
+  // Findings inbox (#298): checks on this month's transactions, read-only, no figures in the list.
+  const range = periodRange('month', today(data, null));
+  const checks = data.ledger?.rows?.length ? reconcileChecks(data, data.ledger.rows, range) : null;
+  const sev = { blocker: 'Blocker', major: 'Major', minor: 'Minor', info: 'Note' };
+  const inbox = !checks ? '' : card('Findings · this month' + (checks.checked ? ' · ' + checks.checked + ' transactions checked' : ''),
+    checks.findings.length ? checks.findings.map(f => '<div class="m-line"><span class="who"><span class="name">' + escape(sev[f.severity] + ' · ' + f.title) + '</span><small>' +
+      escape(f.evidence) + ' Fix: ' + escape(f.fix) + '</small></span></div>').join('') : '<p class="copy">Everything ties: category lines, Spending, Budget, business and counts. Nothing to fix.</p>');
+  return head + inbox + card('Accounts', main.map(entryLine).join('')) + reconcile +
     (other.length ? card('Other accounts', other.map(e => line(e.name, status(e), money(e.value))).join('')) : '') +
     add;
 }
@@ -687,7 +695,7 @@ function actualBlock(data, sample, url, params, view) {
       line('Household spending', 'Same total as Spending', out(a.household.spending), url('/spending?period=' + period)),
       line('Household surplus', '', net(a.household.surplus), null, true)].join('') + partial) +
       card('Business · rentals · actual', a.properties.length ? a.properties.map(p => line(p.name, 'Rent in ' + money(p.income) + ' · mortgage ' + money(p.mortgage) + ' · expenses ' + money(p.expenses),
-        net(p.net), drill(p.name))).join('') + line('All rentals', '', net(a.rental.net), null, true) :
+        net(p.net), drill(p.budget ?? p.name, p.category))).join('') + line('All rentals', '', net(a.rental.net), null, true) :
         '<p class="copy">No rental transactions are tagged in this period, so rental actuals are unknown.</p>') +
       '<p class="copy m-note">Forecast · Assumed is below. It is the plan, not what happened.</p>';
   }

@@ -496,7 +496,8 @@ export function bindTheme(document){
   function setTheme(next) {
     document.documentElement.dataset.theme = next;
     theme.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
-    theme.innerHTML = icon('sun');
+    // The icon shows the mode you would switch to: sun while dark, moon while light (#251).
+    theme.innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
   }
   let preferred = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
   try { preferred = localStorage.getItem('dc-theme') === 'light' ? 'light' : localStorage.getItem('dc-theme') === 'dark' ? 'dark' : preferred; } catch {}

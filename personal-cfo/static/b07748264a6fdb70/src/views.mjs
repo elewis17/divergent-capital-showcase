@@ -3,7 +3,7 @@ import { payoffCoverage, payoffMonthLabel, payoffProjection, payoffTimeline } fr
 import { alfredHome } from './environment.mjs';
 import { formatMoney, formatMonthly, formatPercent } from './format.mjs';
 import { masterDataTotals } from './master-data.mjs';
-import { BASEMENT_RULE, cashPools, takeHome, householdBridge, fundRollforward, BONUS_NOTE, COVERAGE_DEFINITION, DISPLAY_MONTHS, EXTRAPOLATED, coverageFacts, coverageLabel, displayStart, extrapolated } from './plan-facts.mjs';
+import { BASEMENT_RULE, cashPools, takeHome, householdBridge, fundRollforward, BONUS_NOTE, bonusNote, COVERAGE_DEFINITION, DISPLAY_MONTHS, EXTRAPOLATED, coverageFacts, coverageLabel, displayStart, extrapolated } from './plan-facts.mjs';
 
 const escape = value => String(value ?? '').replace(/[&<>"']/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[ch]);
 const e = escape;
@@ -171,7 +171,7 @@ function bridgePanel(data, baseline) {
     ['Projected payoff', at(b.crossing) + (extrapolated(data, b.crossing) ? ' · ' + EXTRAPOLATED : '')],
     ['Still short at your target', b.targetGap == null ? 'Outside projection' : money(b.targetGap)],
     ...owner.others.map(([label, month]) => [label + ' · not your target', shortMonth(month)]),
-    ['Bonuses', BONUS_NOTE],
+    ['Bonuses', bonusNote(data)],
     ['Timing vs target', delta == null ? 'Pending' : delta === 0 ? 'On target' : Math.abs(delta) + ' months ' + (delta > 0 ? 'later' : 'earlier')],
     ['First payment avoided if paid off', step ? at(step.month) + ' · ' + money(step.freed) : 'Beyond projection'],
     ['Share of take-home saved before → after', pct(data.w2 > 0 ? data.mortgageSavings.monthlyTransfer / data.w2 : null) + ' → ' + pct(step?.rate)],
@@ -194,7 +194,7 @@ function bridgePanel(data, baseline) {
 
 function oracle(data,b,at){
   if(!b.options) return b.pending?'<p>'+e(b.pending)+'</p>':'';
-  return '<h3>Payoff funding · contribution bridge</h3><p>Estimate only. '+e(BONUS_NOTE)+' Direct deposits and property sweeps never enter unrestricted checking. Missing rates and contributions remain unknown.</p>'+
+  return '<h3>Payoff funding · contribution bridge</h3><p>Estimate only. '+e(bonusNote(data))+' Direct deposits and property sweeps never enter unrestricted checking. Missing rates and contributions remain unknown.</p>'+
     summary([['Dedicated principal coverage',pct(b.principal>0?b.saved/b.principal:null)],
       ['Contribution bridge','Opening fund + deposits + interest = closing fund, then closing fund + shortfall = loan balance. See "Payoff fund" above.'],
       ['Conservative funding month',at(b.downside)],['Without sweeps',at(b.withoutSweeps)],['Without bonus',at(b.withoutBonus)],
@@ -1290,7 +1290,7 @@ export function decisions({ data, baseline, decision, alternatives = [], savedDe
           ['Months of FI acceleration',r.months,String]
         ].filter(([,v])=>Number.isFinite(v)).map(([k,v,format])=>[k,format(v)]))+'</details>').join('')):'';
     return layout('Decision Lab', `${banner}${confidenceLink(baseline, data)}<section class="panel baseline" id="baseline"><h2>Baseline</h2>${coverageNote(data,baseline,position)}
-      ${statusHeadline(dateHeadline(baseline, data.asOf, data))}${summary([
+      ${statusHeadline(dateHeadline(baseline, data.asOf, data))}${baseline.durable == null && baseline.first != null && baseline.confidence?.status === 'Needs verification' ? '<p class="copy" data-verification-note>The durable date can\'t be confirmed yet because data confidence still needs verification. The first-crossing month below is a forecast, not a confirmed date.</p>' : ''}${summary([
         [data.flow&&position?'Coverage · '+date(data.asOf,position.month):data.rentalStart ? 'Coverage · ' + date(data.asOf, data.rentalStart) : 'Coverage today', Number.isFinite(position?.coverage) ? pct(position.coverage) : 'Investment inputs pending'],
         ['Household reserve floor', money(position?.reserveFloor ?? baseline.position?.householdEmergencyTarget)], ...dates(baseline, data.asOf)])}</section>
       ${!best ? baseline.confidence.status === 'Ready'

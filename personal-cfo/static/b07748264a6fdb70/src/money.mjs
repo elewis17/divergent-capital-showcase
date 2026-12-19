@@ -273,7 +273,12 @@ export function actualStatements(data, rows, { from, to }) {
       else if (amount < 0 && excludedFromSpending(tag.category)) { if (/salary|paycheck|w2/i.test(tag.category)) paychecks -= amount; else otherIncome -= amount; }
     } else if (tag.budget) {
       // Every rental sits under Business. Basement rent is its own rental line (#315).
-      const p = prop(tag.budget === BUSINESS && /basement/i.test(tag.category) ? 'Basement' : tag.budget);
+      // Basement rent is its own line and links to Business · Basement rent. Other Business rows with
+      // no property are 'Other business', so the one Business line never reads like a rental (#316).
+      const basementRow = tag.budget === BUSINESS && /basement/i.test(tag.category);
+      const p = prop(basementRow ? 'Basement' : tag.budget === BUSINESS ? 'Other business' : tag.budget);
+      p.budget = basementRow || tag.budget === BUSINESS ? BUSINESS : tag.budget;
+      p.category = basementRow ? tag.category : null;
       if (amount < 0) p.income -= amount;
       else if (/mortgage/i.test(tag.category)) p.mortgage += amount;
       else p.expenses += amount;

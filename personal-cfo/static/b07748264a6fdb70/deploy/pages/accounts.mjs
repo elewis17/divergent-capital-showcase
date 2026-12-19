@@ -3,6 +3,7 @@ import {mountBankPreview} from './bank-preview.mjs';
 import {mountMerchantRules} from './merchant-rules-ui.mjs';
 import {bankScenario} from './bank-sample.mjs';
 import {autoSync,bankProposal,parseExport,approve,reconcile,purposes,rollForward} from '../../src/ledger.mjs';
+import {w2NetRate} from '../../src/plan-facts.mjs';
 import {evaluate,monthLabel,payoffBridge,datedPosition} from '../../src/engine.mjs';
 import {formatMoney} from '../../src/format.mjs';
 const cash=n=>formatMoney(n,{statement:true,missing:'Unrecorded'})+(n===0?' · verified zero':'');
@@ -144,7 +145,13 @@ export function mountAccounts(data,stub,live){
   rules.append(select);
   input('date','Confirmed payment date','date');
   input('amount','Net amount directed to payoff savings','number');
-  rules.append(el('p','A confirmed deposit replaces the same type and date. Annual estimates are excluded.'));
+  rules.append(el('p','A confirmed deposit replaces the same type and date. Annual estimates are excluded unless a year-end W-2 is entered below.'));
+  // Year-end W-2 (#249): what was withheld sets the net rate for an expected bonus in the register.
+  rules.append(el('h4','Year-end W-2 · net bonus rate'));
+  for(const [key,label] of [['w2Year','W-2 year'],['w2Gross','Gross pay'],['w2Federal','Federal withheld'],['w2State','State withheld'],['w2SocialSecurity','Social Security withheld'],['w2Medicare','Medicare withheld']])
+    input(key,label,'number',{w2Year:data.ledger?.w2?.year,w2Gross:data.ledger?.w2?.gross,w2Federal:data.ledger?.w2?.federal,w2State:data.ledger?.w2?.state,
+      w2SocialSecurity:data.ledger?.w2?.socialSecurity,w2Medicare:data.ledger?.w2?.medicare}[key]);
+  rules.append(el('p','With a W-2, expected bonuses in the register count once as net pay and every payoff screen says so. Without one, payoff excludes expected bonuses.'));
   const apply=el('button','Approve changes to plan');
   apply.type='button';
   apply.onclick=async()=>{
@@ -153,6 +160,13 @@ export function mountAccounts(data,stub,live){
       message.textContent='Check amounts and payment date.'; return;
     }
     for(const key of ['expenseMonthly','travelMonthly']) ledger[key]=fields[key].value===''?null:fields[key].valueAsNumber;
+    const w2Keys=['w2Year','w2Gross','w2Federal','w2State','w2SocialSecurity','w2Medicare'];
+    if(w2Keys.some(k=>fields[k].value!=='')){
+      const [year,gross,federal,state,socialSecurity,medicare]=w2Keys.map(k=>fields[k].valueAsNumber);
+      const w2={year,gross,federal,state,socialSecurity,medicare};
+      if(w2NetRate(w2)==null){message.textContent='Check the W-2: every box, a whole year, and withholding not above gross pay.';return;}
+      ledger.w2=w2;
+    }else delete ledger.w2;
     if(fields.date.value){
       const event={kind:select.value,date:fields.date.value,amount:fields.amount.valueAsNumber};
       ledger.events=[...(ledger.events??[]).filter(e=>e.kind!==event.kind||e.date!==event.date),event];
