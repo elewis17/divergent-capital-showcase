@@ -30,10 +30,11 @@ export function cleanPreview(feed){
     requireValid(r.pendingId===undefined||r.pendingId===null||id(r.pendingId));
     requireValid(r.description===undefined||r.description===null||(typeof r.description==='string'&&r.description.length<=250));
     requireValid(r.category===undefined||r.category===null||(typeof r.category==='string'&&r.category.length<=100));
+    requireValid(r.bankName===undefined||r.bankName===null||(typeof r.bankName==='string'&&r.bankName.length<=250));
     seen.add(r.id);
     return {id:r.id,account:r.account,date:r.date,value:r.value,kind:r.kind,source:'Plaid',
       ...(r.pending?{pending:true}:{}),...(r.pendingId?{pendingId:r.pendingId}:{}),
-      ...(r.description?{description:r.description}:{}),...(r.category?{category:r.category}:{})};
+      ...(r.description?{description:r.description}:{}),...(r.bankName?{bankName:r.bankName}:{}),...(r.category?{category:r.category}:{})};
   });
   return {environment:'production',fixture:false,revision:feed.revision,accounts,rows};
 }

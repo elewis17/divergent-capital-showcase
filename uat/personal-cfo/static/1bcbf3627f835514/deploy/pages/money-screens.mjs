@@ -462,15 +462,19 @@ function bindEditor(document, dialog, data, stub, live) {
     dialog.querySelector('[data-editor-what]').textContent = keys.length === 1 ? (first.row.description || 'Transaction') + ' · ' + formatDate(first.row.date) : keys.length + ' transactions';
     dialog.querySelector('[data-editor-merchant]').textContent = merchants.length === 1 ? merchants[0] : merchants.length + ' merchants';
     ruleBox.checked = keys.length > 1; ruleBox.disabled = !merchants.length;
+    dialog.querySelector('[data-editor-save]').textContent = keys.length === 1 ? 'Save tag' : 'Change ' + keys.length + ' transactions';
     status.textContent = live ? '' : 'Fictional preview · changes show here but aren\'t saved.';
     dialog.showModal();
   };
-  document.addEventListener('click', event => {
-    const tagButton = event.target.closest('[data-tag-key]');
-    if (tagButton) open([tagButton.dataset.tagKey]);
-  });
   const selection = document.querySelector('[data-rule-from-selection]');
   const picked = () => [...document.querySelectorAll('[data-pick]:checked')].map(box => box.closest('[data-row-key]').dataset.rowKey);
+  // Tapping a tag on a ticked row changes every ticked row, not just that one (#289).
+  document.addEventListener('click', event => {
+    const tagButton = event.target.closest('[data-tag-key]');
+    if (!tagButton) return;
+    const ticked = picked();
+    open(ticked.includes(tagButton.dataset.tagKey) ? ticked : [tagButton.dataset.tagKey]);
+  });
   document.addEventListener('change', event => { if (event.target.matches('[data-pick]') && selection) selection.disabled = !picked().length; });
   selection?.addEventListener('click', () => open(picked()));
   dialog.querySelector('[data-editor-save]').onclick = async () => {
@@ -489,12 +493,15 @@ function bindEditor(document, dialog, data, stub, live) {
     const ledger = { ...stub.data().ledger };
     ledger.categoryOverrides = { ...ledger.categoryOverrides };
     for (const k of keys) ledger.categoryOverrides[k] = value;
+    const changed = keys.filter(k => ledger.categoryOverrides[k] === value).length;
     if (ruleBox.checked) {
       ledger.merchantRules = { ...ledger.merchantRules };
       for (const k of keys) { const m = merchantKey(byKey.get(k).row.description); if (m) ledger.merchantRules[m] = value; }
     }
     status.textContent = 'Saving…';
-    if (await stub.saveLedger(ledger)) status.textContent = 'Could not save. Reload and try again.'; else location.reload();
+    if (await stub.saveLedger(ledger)) { status.textContent = 'Could not save. Reload and try again.'; return; }
+    status.textContent = 'Changed ' + changed + ' of ' + keys.length + ' transactions.';
+    setTimeout(() => location.reload(), 900);
   };
 }
 

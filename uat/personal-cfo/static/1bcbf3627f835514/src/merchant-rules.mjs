@@ -1,3 +1,4 @@
+import { cleanCategory, isRawCode } from './categories.mjs';
 // Merchant-to-budget rules (task #181).
 //
 // Precedence for each transaction: a manual override for that row, then a rule for its
@@ -25,12 +26,14 @@ export const rowKey = r => r.id ? 'id:' + r.id : ['row', r.date, r.name ?? r.acc
 export function seedRules(rows) {
   const seen = new Map();
   for (const r of rows ?? []) {
-    if (r.kind === 'move' || !r.category || !r.description) continue;
+    // Suggestions only ever point at approved categories, never a raw Plaid code (#289).
+    const category = cleanCategory(r.category);
+    if (r.kind === 'move' || !category || !r.description) continue;
     const key = merchantKey(r.description);
     if (!key) continue;
     if (!seen.has(key)) seen.set(key, new Map());
     const counts = seen.get(key);
-    counts.set(r.category, (counts.get(r.category) ?? 0) + 1);
+    counts.set(category, (counts.get(category) ?? 0) + 1);
   }
   const rules = {}, mixed = [];
   for (const [key, counts] of [...seen].sort(([a], [b]) => a.localeCompare(b))) {
@@ -47,7 +50,7 @@ export function budgetFor(row, { rules = {}, overrides = {} } = {}) {
   const override = name(overrides[rowKey(row)]);
   if (override) return { budget: override, source: 'override', reason: 'Set by you.' };
   const key = merchantKey(row.description);
-  if (key && name(rules[key])) return { budget: name(rules[key]), source: 'rule', reason: `Rule for "${key}".` };
+  if (key && cleanCategory(name(rules[key]))) return { budget: name(rules[key]), source: 'rule', reason: `Rule for "${key}".` };
   return { budget: null, source: 'review', reason: row.description ? 'No rule for this merchant yet.' : 'No merchant name.' };
 }
 
@@ -55,7 +58,7 @@ export function budgetFor(row, { rules = {}, overrides = {} } = {}) {
 // category already in history and every budget a rule already uses.
 export function budgetNames(data) {
   const names = new Set((data.spending ?? []).filter(s => s.review !== 'excluded').map(s => s.name));
-  for (const r of data.ledger?.rows ?? []) if (r.category && r.kind !== 'move') names.add(r.category);
-  for (const b of Object.values(data.ledger?.merchantRules ?? {})) names.add(typeof b === 'string' ? b : b?.category);
-  return [...names].filter(Boolean).sort((a, b) => a.localeCompare(b));
+  for (const r of data.ledger?.rows ?? []) if (r.category && r.kind !== 'move') names.add(cleanCategory(r.category));
+  for (const b of Object.values(data.ledger?.merchantRules ?? {})) names.add(cleanCategory(typeof b === 'string' ? b : b?.category));
+  return [...names].filter(n => n && !isRawCode(n)).sort((a, b) => a.localeCompare(b));
 }
