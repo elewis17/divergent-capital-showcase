@@ -8,6 +8,7 @@
 //
 // Sign convention follows the Rocket Money export: positive is money out.
 
+import { cleanCategory, isRawCode } from './categories.mjs';
 import { merchantKey, rowKey } from './merchant-rules.mjs';
 import { countedSpending } from './engine.mjs';
 
@@ -24,9 +25,13 @@ const cents = value => Math.round(Number(value) * 100);
 
 export function matchRule(rule, row) {
   if (!rule?.category || rule.unknown || !rule.conditions?.length) return false;
-  const name = String(row.description ?? '').trim().toLowerCase();
+  // Rules match the cleaned merchant name or the bank's original text, since Rocket Money
+  // rules were written against the original descriptor (#289).
+  const names = [row.description, row.bankName].filter(Boolean).map(n => String(n).trim().toLowerCase());
+  if (!names.length) names.push('');
   return rule.conditions.every(({ field, op, value }) => {
-    if (field === 'name') return op === 'exactly' ? name === String(value).trim().toLowerCase() : name.includes(String(value).trim().toLowerCase());
+    const want = String(value).trim().toLowerCase();
+    if (field === 'name') return names.some(name => op === 'exactly' ? name === want : name.includes(want));
     if (field === 'amount') return Number.isFinite(Number(value)) && Math.abs(cents(row.value)) === Math.abs(cents(value));
     if (field === 'date') return op === 'after' && String(row.date) > String(value);
     return false;
@@ -96,21 +101,25 @@ export function budgets(data) {
 }
 
 const isMove = row => row.kind === 'move' || row.move || TRANSFER.test(row.category ?? '');
+const moveLabel = c => !c || isRawCode(c) ? 'Transfer' : c;
 
 // One tag per transaction. Precedence: your own choice for that row, then your Rocket Money
 // rules in order, then a merchant rule, then the category Rocket Money already gave it.
 // Anything left needs your tag. Transfers are moves, never spending or income.
 export function tagFor(row, data, extra = {}) {
   const ledger = { ...data?.ledger, ...extra };
-  if (isMove(row)) return { budget: null, category: row.category || 'Transfer', tag: null, source: 'move' };
-  const finish = (category, source, tag = null, budget = null) =>
-    ({ budget: budget ?? budgetFor(category, data, ledger.budgetGroups), category, tag, source });
+  if (isMove(row)) return { budget: null, category: moveLabel(row.category), tag: null, source: 'move' };
+  // Raw Plaid codes never show: they map to an approved category or need a tag (#289).
+  const finish = (raw, source, tag = null, budget = null) => {
+    const category = cleanCategory(raw);
+    if (!category) return { budget: null, category: null, tag: null, source: 'review' };
+    return { budget: budget ?? budgetFor(category, data, ledger.budgetGroups), category, tag, source };
+  };
   const override = ledger.categoryOverrides?.[rowKey(row)];
   if (override) return typeof override === 'string' ? finish(override, 'you') : finish(override.category, 'you', override.tag ?? null, override.budget);
   const rule = (ledger.rocketRules ?? []).find(r => matchRule(r, row));
   if (rule) return TRANSFER.test(rule.category) ? { budget: null, category: rule.category, tag: null, source: 'move' } : finish(rule.category, 'rule', rule.tag);
-  const key = merchantKey(row.description);
-  const merchant = key && ledger.merchantRules?.[key];
+  const merchant = [row.description, row.bankName].map(merchantKey).filter(Boolean).map(k => ledger.merchantRules?.[k]).find(m => m && cleanCategory(typeof m === 'string' ? m : m.category));
   if (merchant) return typeof merchant === 'string' ? finish(merchant, 'merchant') : finish(merchant.category, 'merchant', null, merchant.budget);
   // Rocket Money already filed it. A refund or one-time deposit still keeps its category here;
   // the ledger reconciles it separately.
@@ -122,7 +131,7 @@ export function categoriesByBudget(data, rows = data?.ledger?.rows ?? []) {
   const out = Object.fromEntries(budgets(data).map(b => [b, new Set()]));
   const add = (budget, category) => { if (budget && category && out[budget]) out[budget].add(category); };
   for (const r of rows) { const t = tagFor(r, data); add(t.budget, t.category); }
-  for (const r of data?.ledger?.rocketRules ?? []) if (r.category && !TRANSFER.test(r.category)) add(budgetFor(r.category, data), r.category);
+  for (const r of data?.ledger?.rocketRules ?? []) if (cleanCategory(r.category) && !TRANSFER.test(r.category)) add(budgetFor(r.category, data), r.category);
   for (const s of data?.spending ?? []) if (s.review !== 'excluded') add(HOUSEHOLD, s.name);
   return Object.fromEntries(Object.entries(out).map(([b, set]) => [b, [...set].sort((x, y) => x.localeCompare(y))]));
 }

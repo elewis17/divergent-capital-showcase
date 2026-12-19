@@ -1,5 +1,6 @@
 // Editable merchant-to-budget rules in Inputs (task #181). Saving stores only the rules.
 import { budgetNames, merchantKey, seedRules } from '../../src/merchant-rules.mjs';
+import { cleanCategory, isRawCode } from '../../src/categories.mjs';
 
 const el = (tag, text, cls) => {
   const e = document.createElement(tag);
@@ -13,7 +14,7 @@ function budgetSelect(names, value, label) {
   pick.setAttribute('aria-label', label);
   pick.append(new Option('Choose a budget', ''));
   for (const n of names) pick.append(new Option(n, n, false, n === value));
-  if (value && !names.includes(value)) pick.append(new Option(value, value, false, true));
+  if (value && !names.includes(value) && !isRawCode(value)) pick.append(new Option(value, value, false, true));
   return pick;
 }
 
@@ -30,9 +31,20 @@ export function mountMerchantRules(container, data, stub) {
   const draft = { ...(data.ledger?.merchantRules ?? {}) };
   const { rules: seeded, mixed } = seedRules(data.ledger?.rows ?? []);
   let dirty = false;
+  // Rules saved earlier against raw Plaid codes move to the approved category, or are dropped
+  // when the code has no approved home. Saving makes it stick (#289).
+  let remapped = 0, dropped = 0;
+  for (const [m, b] of Object.entries(draft)) {
+    const target = typeof b === 'string' ? b : b?.category;
+    if (!isRawCode(target)) continue;
+    const clean = cleanCategory(target);
+    if (clean) { draft[m] = typeof b === 'string' ? clean : { ...b, category: clean }; remapped++; } else { delete draft[m]; dropped++; }
+    dirty = true;
+  }
 
   function render() {
     body.replaceChildren();
+    if (remapped || dropped) body.append(el('p', `${remapped} rule${remapped === 1 ? '' : 's'} moved from bank codes to approved categories, ${dropped} removed with no approved match. Save rules to keep this.`, 'muted'));
     const suggestions = Object.entries(seeded).filter(([m]) => !(m in draft));
     if (suggestions.length) {
       const box = el('div', null, 'merchant-rules-suggest');
