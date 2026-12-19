@@ -78,7 +78,13 @@ export function mountAccounts(data,stub,live){
         try{
           stop=launchBank(window,async feed=>{
             const result=autoSync(stub.data().ledger??{},feed,snapshot);
-            if(result.ok&&result.upToDate){notice.textContent='Already up to date. Nothing new from the bank.';return;}
+            if(result.ok&&result.upToDate){
+              if(!result.ledger){notice.textContent='Already up to date. Nothing new from the bank.';return;}
+              const error=await stub.saveLedger(result.ledger);
+              notice.textContent=error?'Balances not saved: '+error:'Bank balances recorded.';
+              if(!error)setTimeout(()=>location.reload(),1500);
+              return;
+            }
             if(result.ok){
               const error=await stub.saveLedger(result.ledger);
               if(error){notice.textContent='Sync not saved: '+error;return;}

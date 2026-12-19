@@ -135,6 +135,7 @@ export function accountsScreen({ data, sample, records, url, banking }) {
   const rentals = new Set((data.propertyCashPlans ?? []).map(p => p.name));
   const status = entry => {
     const o = synced.get(entry.name);
+    if (entry.value != null && String(entry.source ?? '').startsWith('Plaid')) return 'Recorded · ' + (/retrieved/.test(entry.source) ? 'Plaid · retrieved ' : 'Plaid · as of ') + formatDate(entry.date);
     if (o) return 'Synced ' + formatDate(String(o.retrievedAt).slice(0, 10)) + ' · Plaid';
     return entry.value == null ? 'Unrecorded · not connected' : (entry.source ?? 'Recorded') + (entry.date ? ' · ' + entry.date : '');
   };

@@ -215,6 +215,33 @@ export function statementMonths(ledger={},name){
   return result;
 }
 
+// Plaid-fed cash accounts get a recorded balance from the latest approved observation (#288).
+// Only blank accounts and ones already recorded from Plaid are touched: a balance entered in
+// Settings or from a statement is never overwritten. The prior value stays in history.
+const promoted=['Personal','Expense','Travel'];
+export function promoteBankBalances(ledger={}){
+  const balances={...ledger.balances};
+  const best=new Map();
+  for(const o of ledger.observations??[]){
+    if(!promoted.includes(o.name)||!Number.isFinite(o.current))continue;
+    const asOf=/^\d{4}-\d\d-\d\d/.test(o.asOf??'')?o.asOf.slice(0,10):null;
+    const date=asOf??(/^\d{4}-\d\d-\d\d/.test(o.retrievedAt??'')?o.retrievedAt.slice(0,10):null);
+    if(!date)continue;
+    const next={value:o.current,date,source:asOf?'Plaid':'Plaid · retrieved',account:o.account};
+    const old=best.get(o.name);
+    if(!old||date>=old.date)best.set(o.name,next);
+  }
+  let changed=false;
+  for(const [name,next] of best){
+    const old=balances[name];
+    if(old&&!String(old.source??'').startsWith('Plaid'))continue;
+    if(old&&old.date>next.date)continue;
+    if(old&&old.value===next.value&&old.date===next.date&&old.source===next.source)continue;
+    balances[name]=next;changed=true;
+  }
+  return changed?{...ledger,balances}:ledger;
+}
+
 // A bank sync is a complete view of the provider's posted rows. Removals
 // and changes must not shift the owner's classification to a different row.
 export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconnect=false){
@@ -290,9 +317,10 @@ export function bankProposal(previous={},feed,mapping,snapshot={},confirmReconne
   if(!feed.accounts.length||(!feed.rows.length&&(prior.size||reconnect)))throw Error('Empty response. Check the connection first.');
   const history=[...(previous.history??[]),{...snapshot,at:new Date().toISOString(),count:rows.length,
     balances:previous.balances??{},bank:observations,changes:counts}];
-  // A cached or intraday observation is never promoted to a monthly opening.
-  return {counts,reconnect,through,excluded,ledger:{...previous,bankThrough:through,balances:previous.balances??{},history,rows,resolutions,
-    bankRevision:feed.revision,bankMapping:{...mapping},observations}};
+  // Observations become recorded balances for Personal, Expense and Travel with their source and
+  // date (#288). A cached balance without an as-of time is labelled "retrieved", never left blank.
+  return {counts,reconnect,through,excluded,ledger:promoteBankBalances({...previous,bankThrough:through,balances:previous.balances??{},history,rows,resolutions,
+    bankRevision:feed.revision,bankMapping:{...mapping},observations})};
 }
 
 // One-tap sync (#279): approve a bank batch only when it's clean. Uses the saved account
@@ -301,7 +329,11 @@ export function autoSync(previous={},feed,snapshot={}){
   const mapping=previous.bankMapping??{};
   if(!Object.keys(mapping).length)return {ok:false,reason:'Approve your first bank snapshot by hand so each account has a purpose.'};
   if(feed.accounts.some(a=>!mapping[a.id]))return {ok:false,reason:'A bank account has no purpose yet. Choose one below.'};
-  if(Number.isInteger(feed.revision)&&feed.revision<=(previous.bankRevision??0))return {ok:true,upToDate:true};
+  if(Number.isInteger(feed.revision)&&feed.revision<=(previous.bankRevision??0)){
+    // Observations approved before #288 were never promoted. Do it once, without a new bank pull.
+    const ledger=promoteBankBalances(previous);
+    return ledger===previous?{ok:true,upToDate:true}:{ok:true,upToDate:true,ledger};
+  }
   const posted={...feed,rows:feed.rows.filter(r=>!r.pending)};
   let proposal;
   try{proposal=bankProposal(previous,posted,Object.fromEntries(feed.accounts.map(a=>[a.id,mapping[a.id]])),snapshot,false);}
