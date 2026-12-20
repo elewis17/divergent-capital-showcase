@@ -1,0 +1,513 @@
+import { calendarGrid } from './calendar-grid.mjs';
+import { COVERAGE_DEFINITION, calendarEvents, coverageFacts } from '../../src/plan-facts.mjs';
+import { datedPosition, cashSplit, evaluate, monthLabel, sweepTransfers } from '../../src/engine.mjs';
+import { formatDate, formatMoney, formatMonth, formatPercent } from '../../src/format.mjs';
+import { masterDataTotals } from '../../src/master-data.mjs';
+import { alfredHome } from '../../src/environment.mjs';
+import { dedupeReview } from '../../src/views.mjs';
+import { payoffBridge as fundingEstimate } from '../../src/engine.mjs';
+import { answerWithMeta, classifyQuestions, independenceFacts, topics } from './alfred-answers.mjs';
+import { symbols } from './alfred-icons.mjs';
+import { pageUrl, subnav } from './routes.mjs';
+import { planScreen } from './plan-screens.mjs';
+import { costDetails, accountsScreen, budgetScreen, safeScreen, sampleLedger, statementsScreen, spendingScreen, transactionsScreen } from './money-screens.mjs';
+
+const escape = value => String(value ?? '').replace(/[&<>"']/g, character =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' })[character]);
+const icon = name => '<svg aria-hidden="true"><use href="#' + name + '"/></svg>';
+const tabs = { today: ['Today', 'today'], money: ['Money', 'wallet'], plan: ['Plan', 'plan'] };
+const row = (label, sub, value, href) => '<a class="linkrow" href="' + escape(href) + '"><span><strong>' +
+  escape(label) + '</strong><small>' + escape(sub) + '</small></span><b>' + escape(value) + '</b>' + icon('next') + '</a>';
+const moneyCents = value => formatMoney(value / 100);
+const signed = value => (value > 0 ? '+' : '') + moneyCents(value);
+const formatScheduleDay = day => formatDate(day).split(',')[0];
+const attr = (category, ref) => category === 'Savings' ? 'To savings' : category === 'W-2' ? 'Paycheck' : (ref ?? category);
+const cardDueNote = 'The scheduled payment does not establish the card due date or the amount due.';
+
+export function compareTransfer(sample, { late = false, protect = false } = {}) {
+  const floor = sample.floor ?? 300000;
+  const before = sample.calendar.filter(entry => !late || entry.category !== 'Dividend');
+  const getBalances = (rows, adjustment) => {
+    let balance = sample.checking;
+    return rows.map(entry => {
+      const cents = entry.amount + (entry.category === 'Savings' ? adjustment : 0);
+      balance += cents;
+      return { ...entry, balance, amount: cents };
+    });
+  };
+  const first = getBalances(before, 0);
+  const reduction = Math.max(0, floor - Math.min(...first.map(entry => entry.balance)));
+  const entries = protect ? getBalances(before, reduction) : first;
+  const low = entries.reduce((minimum, entry) => entry.balance < minimum.balance ? entry : minimum);
+  return { entries, low, gap: Math.max(0, floor - low.balance), reduction };
+}
+
+function trend(history) {
+  const min = Math.min(...history.map(point => point[1]));
+  const max = Math.max(...history.map(point => point[1]));
+  const start = Date.parse(history[0][0]);
+  const end = Date.parse(history.at(-1)[0]);
+  const coordinates = history.map(([date,cents]) => [
+    5 + 990 * (Date.parse(date) - start) / (end - start),
+    91 - 81 * (cents - min) / (max - min)
+  ]);
+  const line = coordinates.map(([x,y], i) => (i ? 'L' : 'M') + x.toFixed(2) + ' ' + y.toFixed(2)).join(' ');
+  return '<figure class="plot" aria-label="Sample wealth rose from ' + moneyCents(history[0][1]) + ' to ' +
+    moneyCents(history.at(-1)[1]) + '"><svg aria-hidden="true" viewBox="0 0 1000 100" preserveAspectRatio="none">' +
+    '<defs><linearGradient id="shade" x2="0" y2="1"><stop stop-color="var(--dc-accent)" stop-opacity=".2"/><stop offset="1" stop-color="var(--dc-accent)" stop-opacity="0"/></linearGradient></defs>' +
+    '<path d="' + line + ' V100 H5 Z" stroke="none" fill="url(#shade)"/><path d="' + line +
+    '" stroke="var(--dc-accent)" stroke-width="2.35" vector-effect="non-scaling-stroke"/></svg>' +
+    '<figcaption class="flex axis"><span>Jan</span><span>Apr</span><span>Jul</span><span>Oct</span><span>Dec</span></figcaption></figure>';
+}
+
+
+
+function monthlyWindow(data, baseline, now = new Date()) {
+  const current = now.getFullYear() + '-' + String(now.getMonth() + 1).padStart(2, '0');
+  const rows = (baseline.forecasts?.base ?? []).filter(r =>
+    data.environment !== 'live' || monthLabel(data.asOf, r.month) >= current).slice(0, 12);
+  if(data.flow){
+    const window=(baseline.forecasts.base??[]).slice(data.flow.start,data.flow.start+60);
+    return {rows:window,low:window.find(r=>Number.isFinite(r.afterReserves)&&Math.round(r.afterReserves*100)<0),complete:window.length===60&&window.every(r=>Number.isFinite(r.afterReserves))};
+  }
+  const valid = rows.filter(r => Number.isFinite(r.cash) && Number.isFinite(r.reservedCash));
+  const low = valid.find(r => Math.round(r.cash * 100) < Math.round(r.reservedCash * 100));
+  return { rows, low, complete: rows.length > 0 && valid.length === rows.length };
+}
+
+export function cashBrief(data, baseline, url, now) {
+  const { rows, low, complete } = monthlyWindow(data, baseline, now);
+  const label = month => formatMonth(monthLabel(data.asOf, month));
+  const title = data.flow&&data.flow.asset==null?'Emergency reserve · Unrecorded':low ? 'Projected reserve gap · ' + label(low.month) :
+    complete ? 'Monthly cash outlook' : 'Cash forecast pending';
+  const copy = data.flow&&data.flow.asset==null?'The emergency balance is missing. Review the recorded account to calculate the gap.':low ? formatMoney((Math.round(low.reservedCash * 100) - Math.round(low.cash * 100)) / 100, { statement: true }) +
+      ' below the household reserve requirement at month-end.' :
+    complete ? 'No projected month-end household reserve gap from ' + label(rows[0].month) + ' through ' + label(rows.at(-1).month) + '.' :
+    'Review the forecast dates, cash balance and reserve inputs.';
+  return '<a class="brief' + (low ? '' : ' neutral-brief') + '" href="' +
+    url(data.flow&&data.flow.asset==null?'/inputs#ledger':low || complete ? '/?tab=plan#cash-calendar' : data.flow?'/inputs#ledger':'/inputs#assumptions') + '"><span class="label">' +
+    icon('clock') + (baseline.provisional ? 'Provisional · ' : '') + 'Monthly forecast' + icon('go') +
+    '</span><span class="lead">' + escape(title) + '</span><span class="copy">' + escape(copy) + '</span></a>';
+}
+
+export function monthlyCalendar(data, baseline, url, now) {
+  const { rows, low, complete } = monthlyWindow(data, baseline, now);
+  const heading = data.flow && data.flow.asset==null ? 'Emergency reserve · Unrecorded. Review the emergency balance to calculate the gap.' : data.flow?.partial?'Mid-month statements need remaining transactions before forecasting':low ? 'First projected reserve shortfall · ' + formatMonth(monthLabel(data.asOf, low.month))
+    : complete ? 'No month-end reserve shortfall in this period' : 'Monthly forecast pending';
+  const schedule=data.flow?fundingEstimate(data,baseline)?.schedule:null;
+  const events = calendarEvents(data, rows);
+  const eventList = list => list.map(e => '<li>' + escape(e.label) + (Number.isFinite(e.amount) ? ' · ' + formatMoney(Math.abs(e.amount)) : '') + '</li>').join('');
+  // Audit item 19: a flow with nothing scheduled says so; an unknown never shows as $0.
+  const none = v => v == null ? null : Math.abs(v) < 0.005 ? 'None scheduled' : v;
+  const details = rows.map(r => {
+    const fund=schedule?.find(item=>item.month===r.month);
+    const entries = data.flow ? [['Opening Personal + Expense',r.opening.cash],['+ Take-home pay · W-2 only',r.w2],['Personal → Expense · internal, not added',data.flow.expense==null?null:'Moves '+formatMoney(data.flow.expense)+' · nets to $0'],['Travel allocation',data.flow.travel==null?null:-data.flow.travel],['+ Distributions · brokerage, separate from pay',data.flow.missingDistribution?null:r.investmentCash],['Draws',none(r.draw)],['Spending',-r.spending],['Contributions',none(-r.contribution)],['Obligations',none(-r.obligations)],['Sale',none(r.saleProceeds)],['Payoff transfer',-r.payoffTransfer],['Closing cash',r.cash],['Emergency asset',data.flow.asset==null?'Not recorded':r.reserveAsset],['Emergency floor',r.emergencyTarget],['Household holdback',r.reserveAsset==null?null:r.reservedCash],['After reserves',r.afterReserves],['Basement → payoff fund',r.basement],['Quarterly sweeps → payoff fund',r.sweeps],...r.rentals.map(item=>[escape(item.name)+' · closing after sweep',item.closing]),['Spending coverage',formatPercent(r.coverage)],['Payoff scenario · fund',fund?.saved],['Payoff scenario · gap',fund?.gap],['First payment avoided',fund?.freed||null],...r.payments.map(p=>[p.date+' → payoff fund',p.amount])] : [['Opening cash', r.opening.cash], ['Take-home pay', r.w2],
+      ['Net rentals', r.rentalCash], ['Distributions', r.investmentCash], ['Draws', r.draw],
+      ['Sale proceeds', r.saleProceeds], ['Spending including debt', -r.spending],
+      ['Obligations', -r.obligations], ['Contributions', -r.contribution], ['Payoff savings transfer', -r.payoffTransfer], ['Closing cash', r.cash],
+      ['Cash needed for reserves', r.reservedCash], ['After reserves', r.cash - r.reservedCash]];
+    return '<details><summary><span>' + escape(formatMonth(monthLabel(data.asOf, r.month))) +
+      ((data.flow?data.flow.asset!=null&&r.afterReserves!=null&&Math.round(r.afterReserves*100)<0:Math.round(r.cash * 100) < Math.round(r.reservedCash * 100)) ? ' · Shortfall' : '') + '</span><strong>' + formatMoney(data.flow?r.afterReserves:r.cash) +
+      '</strong></summary>' + (events.has(r.month) ? '<ul class="cal-events">' + eventList(events.get(r.month)) + '</ul>' : '') + '<dl>' + entries.map(([label, value]) => '<div><dt>' + label +
+      '</dt><dd>' + (typeof value==='string'?escape(value):formatMoney(value)) + '</dd></div>').join('') + '</dl></details>';
+  });
+  // Audit item 19: when months 13–60 can't be projected, say why once instead of 48 "Pending" rows.
+  const later=rows.slice(12);
+  const why=[later.some(r=>r.opening?.cash==null)&&'the opening Personal + Expense balance',data.flow?.asset==null&&'the emergency balance'].filter(Boolean);
+  const body=data.flow?details.slice(0,12).join('')+(later.length&&later.every(r=>r.afterReserves==null)?
+    '<details><summary>Months 13–60 · not projected yet</summary><p class="extra">Month-end cash for these months needs '+escape(why.join(' and ')||'reconciled opening balances')+'. Each month still has its known flows (pay, spending, transfers, sweeps) in the forecast; only the balances are unknown, and none of them is counted as $0.</p></details>':
+    '<details><summary>Months 13–60</summary>'+details.slice(12).join('')+'</details>'):details.join('');
+  const upcoming = [...events.entries()].sort(([a], [b]) => a - b).slice(0, 6);
+  const eventsCard = '<div class="cal-upcoming"><h3>Dated events</h3>' + (upcoming.length ? '<ul class="cal-events">' + upcoming.map(([month, list]) =>
+    '<li><b>' + escape(formatMonth(monthLabel(data.asOf, month))) + '</b><ul>' + eventList(list) + '</ul></li>').join('') + '</ul>'
+    : '<p class="extra">No dated events are recorded for these months. Add known events in Settings.</p>') + '</div>';
+  return '<section class="book" id="cash-calendar" ><h2>Cash calendar</h2>' + eventsCard + '<p>' + escape(heading) +
+    '</p><p class="extra">' + (baseline.provisional ? 'Provisional · ' : '') +
+    'Month-end checking less required household holdback. Take-home pay and distributions are two different inflows, the same two Statements shows, so neither is counted twice. First 12 months shown, then months 13–60. A dated checking forecast needs opening balances and scheduled obligations.</p>' +
+    body + '</section>';
+}
+
+// Plan (wireframe 3.8): coverage bridge, payoff card, sweeps. The month-by-month view lives on
+// Calendar only, so Plan no longer repeats it (audit item 9).
+function planView(data, forecastResult, sample, url) {
+  return planScreen({ data, baseline: forecastResult.baseline, url });
+}
+
+// Today (wireframe 3.1): coverage ring, net worth, one Needs Attention card, quiet links.
+// Every figure comes from the household data (fictional in UAT); unknown stays unknown.
+const ringStops = [[0, [224, 122, 107]], [.5, [224, 168, 62]], [.75, [201, 209, 61]], [1, [61, 220, 151]]];
+function ringColor(t) {
+  const k = ringStops.findIndex(([at]) => at >= t);
+  if (k <= 0) return 'rgb(' + ringStops[0][1] + ')';
+  const [a, from] = ringStops[k - 1], [b, to] = ringStops[k];
+  const f = (t - a) / (b - a);
+  return 'rgb(' + from.map((c, n) => Math.round(c + (to[n] - c) * f)).join(',') + ')';
+}
+// Drawn as 1% arc pieces so the colour follows the ring clockwise (red low, green at 100%).
+// No inline styles: the Pages CSP blocks them.
+export function coverageRing(coverage) {
+  const known = Number.isFinite(coverage);
+  const filled = known ? Math.max(0, Math.min(1, coverage)) : 0;
+  const r = 78, point = t => [90 + r * Math.sin(2 * Math.PI * t), 90 - r * Math.cos(2 * Math.PI * t)].map(v => v.toFixed(2));
+  let arcs = '';
+  const pieces = Math.round(filled * 100);
+  for (let n = 0; n < pieces; n++) {
+    const [x1, y1] = point(n / 100), [x2, y2] = point(Math.min(filled, (n + 1.4) / 100));
+    arcs += '<path d="M' + x1 + ' ' + y1 + 'A' + r + ' ' + r + ' 0 0 1 ' + x2 + ' ' + y2 + '" stroke="' + ringColor((n + .5) / 100) + '"/>';
+  }
+  if (pieces) {
+    const [x, y] = point(Math.max(0, filled - .001));
+    arcs = '<circle cx="90" cy="10" r="6" fill="' + ringColor(0) + '"/>' + arcs + '<circle cx="' + x + '" cy="' + y + '" r="6" fill="' + ringColor(filled) + '"/>';
+  }
+  return '<svg class="ring" viewBox="0 0 180 180" role="img" aria-label="Spending coverage ' + escape(known ? formatPercent(coverage) : 'unknown') + '">' +
+    '<circle class="ring-track" cx="90" cy="90" r="78"/><g class="ring-fill">' + arcs + '</g>' +
+    '<text class="ring-value" x="90" y="92" text-anchor="middle">' + escape(known ? formatPercent(coverage) : 'Unknown') + '</text>' +
+    '<text class="ring-label" x="90" y="116" text-anchor="middle">spending coverage</text></svg>';
+}
+
+function coverageCard(data, baseline, url) {
+  const facts = coverageFacts(data, baseline);
+  const status = facts?.coverage == null ? 'Check spending and rental inputs' :
+    [formatMonth(monthLabel(data.asOf,facts.month)), facts.partial ? 'Missing ' + facts.missing.join(' and ') : '',
+      !facts.costGaps.length && (facts.provisional || data.rentalStart) ? 'Estimate' : ''].filter(Boolean).join(' · ');
+  return '<section class="today-card coverage-card" id="coverage-today">' + coverageRing(facts?.coverage) +
+    '<p class="copy">' + escape(status) + '</p>' + costDetails(facts?.costGaps) +
+    '<details class="brief"><summary>How coverage works</summary><p>' + escape(COVERAGE_DEFINITION) +
+    '</p></details><a class="flow-link" href="' + url('/money-flow') + '">See Money Flow →</a></section>';
+}
+
+function netWorthCard(records, sample, url) {
+  if (sample) {
+    const wealth = sample.history.at(-1)[1];
+    return '<section class="today-card wealth" id="net-worth"><div class="flex"><strong>Net worth</strong><small>Year to date</small></div>' +
+      '<div class="sum">' + moneyCents(wealth) + '</div><div class="change"><span class="gain">' + icon('arrow') +
+      signed(wealth - sample.history[0][1]) + '</span><small>Estimate · fictional sample · card balance subtracted</small></div>' + trend(sample.history) + '</section>';
+  }
+  const total = records?.sections ? masterDataTotals(records).estimatedNetWorth : null;
+  return '<section class="today-card wealth" id="net-worth"><strong>Net worth · estimate</strong>' +
+    '<div class="sum">' + (total == null ? 'Incomplete' : formatMoney(total)) + '</div>' +
+    '<p class="extra">Saved assets and equity before card balances.</p><a href="' + url('/statements') + '">View balance sheet</a></section>';
+}
+
+function cashLeft(data, baseline) {
+  const split = cashSplit(data);
+  const position = data.flow ? datedPosition(data, baseline) : baseline.current;
+  return split.liquid == null || position?.availableCash == null ? 'Pending' : formatMoney(position.availableCash);
+}
+
+// Candidate rows in priority order. The card shows two plus "Cash left after reserves"
+// (three rows at most); anything else sits behind "more", never dropped.
+function attentionItems(data, baseline, sample, url, now) {
+  const items = [];
+  const add = (label, detail, value, path) => items.push([label, detail, value, path]);
+  if (sample) {
+    const { low, gap } = compareTransfer(sample);
+    if (gap) add('A ' + moneyCents(gap) + ' gap before payday', 'Projected low ' + formatScheduleDay(low.date) + ', below the sample floor', 'Review', '/calendar');
+    const review = sample.december.filter(entry => entry.review).length;
+    if (review) add(review + (review === 1 ? ' transaction' : ' transactions') + ' to review', 'Fictional sample activity', 'Review', '/?tab=money');
+    // Muse finding #261-2: the Settings review count shows in the sample too.
+    const inputs = reviewCount(data, baseline);
+    if (inputs) add(inputs + (inputs === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
+    return items;
+  }
+  const flow = data.flow, current = flow ? datedPosition(data, baseline) : null;
+  // Audit item 34: things that make every number less certain come first, then the review count.
+  if (!(data.ledger?.rows ?? []).some(r => r.kind !== 'balance')) add('No transactions imported', 'Spending actuals and tagging are unknown until a bank or Rocket Money import', 'Fix', '/inputs#ledger');
+  if (data.rentalStatus === 'stale') add('DealStack snapshot is stale', 'Property figures may be out of date', 'Review', '/inputs#dealstack');
+  if (flow && flow.asset == null) add('Emergency reserve unrecorded', 'Record the balance so the gap can be worked out', 'Fix', '/inputs#reserves');
+  else {
+    const { low, complete } = monthlyWindow(data, baseline, now);
+    if (low) add('Projected reserve gap · ' + formatMonth(monthLabel(data.asOf, low.month)), 'Below the household reserve at month-end',
+      formatMoney((Math.round(low.reservedCash * 100) - Math.round(low.cash * 100)) / 100), '/calendar');
+    else if (current?.reserveGap > 0) add('Emergency reserve gap', 'Still needed to reach the six-month target', formatMoney(current.reserveGap), '/inputs#reserves');
+    else if (!complete && !flow) add('Cash forecast pending', 'Review the forecast dates, cash balance and reserve inputs', 'Review', '/inputs#assumptions');
+  }
+  if (!flow) return items;
+  const transfers = sweepTransfers(data, baseline);
+  const due = transfers.filter(t => t.status === 'due');
+  if (due.length) add(due.length === 1 ? 'Transfer due · ' + due[0].name : due.length + ' transfers due', 'Move to Financial Freedom · the app doesn\'t move money', 'Review', '/decisions/payoff');
+  for (const p of current?.rentals ?? []) if (p.cash < 0) add(p.name, 'Net rent below costs', formatMoney(p.cash), '/money-flow');
+  if (flow.paired.pending.length) add('Reconcile activity', 'One-time or unmatched rows', String(flow.paired.pending.length), '/inputs#ledger');
+  const old = data.ledger?.history?.at(-1);
+  const oracle = fundingEstimate(data, baseline);
+  for (const [key, label, value] of [['crossing', 'Funding estimate moved', oracle?.crossing], ['fi', 'Durable independence moved', baseline.durable]])
+    if (old?.[key] && old[key] !== monthLabel(data.asOf, value)) add(label, 'Was ' + old[key] + ' at the last ledger close', monthLabel(data.asOf, value) ?? 'Unknown', '/forecast');
+  if (current && old?.spending != null && old.spending !== current.normalizedSpending)
+    add('Spending plan changed', 'Compared with the last review', formatMoney(current.normalizedSpending - old.spending), '/inputs#ledger');
+  const planned = transfers.filter(t => t.status !== 'due' && t.status !== 'done');
+  if (planned.length) add(planned.length + (planned.length === 1 ? ' planned transfer' : ' planned transfers') + ' this quarter', 'Quarterly sweeps to Financial Freedom', 'Review', '/decisions/payoff');
+  const review = reviewCount(data, baseline);
+  if (review) add(review + (review === 1 ? ' input needs' : ' inputs need') + ' review in Settings', 'Unconfirmed or missing inputs behind the forecast', 'Review', '/inputs#needs-review');
+  return items;
+}
+
+// The same count Settings shows in "Needs review", so the two screens agree.
+export function reviewCount(data, baseline) {
+  const pending = (data.spending ?? []).filter(row => row.review === 'pending').length;
+  return pending + dedupeReview((baseline?.confidence?.issues ?? []).filter(i => !i.estimated)).length;
+}
+
+export function needsAttention(data, baseline, sample, url, now) {
+  const items = attentionItems(data, baseline, sample, url, now);
+  const shown = items.slice(0, 2), more = items.slice(2);
+  const line = ([label, detail, value, path]) => row(label, detail, value, url(path));
+  return '<section class="today-card attention" id="needs-attention"><h2 class="eyebrow">Needs attention</h2>' +
+    (items.length > 2 ? '<p class="copy attention-why">Top 2 of ' + items.length + ', most urgent first. The rest are under "more".</p>'
+      : items.length ? '<p class="copy attention-why">' + (items.length === 1 ? '1 item' : 'Both items') + ', most urgent first.</p>' : '') +
+    (items.length ? '' : '<p class="copy">Nothing needs your attention right now.</p>') + shown.map(line).join('') +
+    row('Cash left after reserves', 'Before upcoming bills', cashLeft(data, baseline), url('/inputs#cash')) +
+    (more.length ? '<details class="more"><summary>' + more.length + ' more</summary>' + more.map(line).join('') + '</details>' : '') + '</section>';
+}
+
+function todayView({ data, baseline, records, sample, url }) {
+  const quiet = [['Account ledger', '/inputs#ledger'], ['Master Data', '/master-data'], ['Cockpit', '/cockpit'], ['Walkthrough', '/?guide=1']];
+  return '<div class="today-grid">' + coverageCard(data, baseline, url) + netWorthCard(records, sample, url) + needsAttention(data, baseline, sample, url) + '</div>' +
+    '<div class="guide-links quiet-links" role="navigation" aria-label="More">' + quiet.map(([label, path]) => '<a href="' + url(path) + '">' + label + '</a>').join('') + '</div>';
+}
+
+// Money and Plan screens that the builder package adds. Each phase replaces its
+// placeholder with the real screen; until then the screen says where things are today.
+const screens = {
+  transactions: ['money', 'Transactions'],
+  budget: ['money', 'Budget'],
+  spending: ['money', 'Spending'],
+  safe: ['money', 'Safe to spend'],
+  statements: ['money', 'Statements'],
+  calendar: ['plan', 'Calendar', '', [], '']
+};
+
+// The Money screens read one ledger: the household's own, or the fictional sample in UAT.
+// Muse finding #266-2: the fictional sample only has December, so the calendar can't show what
+// repeats. For the calendar only, the sample's recurring rows are repeated in the two months before.
+export function sampleHistory(ledger) {
+  const rows = ledger?.ledger?.rows ?? [];
+  const back = (date, n) => { const d = new Date(date + 'T00:00:00Z'); d.setUTCMonth(d.getUTCMonth() - n); return d.toISOString().slice(0, 10); };
+  const recurring = rows.filter(r => r.kind !== 'review' && !String(r.id).startsWith('sample-hist'));
+  const extra = [1, 2].flatMap(n => recurring.map(r => ({ ...r, id: 'sample-hist' + n + '-' + r.id, date: back(r.date, n) })));
+  return { ...ledger, ledger: { ...ledger.ledger, rows: [...extra, ...rows] } };
+}
+export const moneyData = (data, sample) => sample ? sampleLedger(sample, data) : data;
+
+export function alfredReview({ base, tab, screen, params, stub, data, sample, signedIn }) {
+  if (Object.hasOwn(screens, screen ?? '')) return screenReview({ base, screen, params, stub, data, sample, signedIn });
+  const active = Object.hasOwn(tabs, tab ?? '') ? tab : 'today';
+  const url = path => pageUrl(base, path);
+  const href = key => url('/?tab=' + key);
+  const records = stub.masterData();
+  // The sample ledger and the existing fictional planning inputs use different snapshots.
+  const forecastResult = active === 'plan'
+    ? evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}))
+    : active === 'today' ? evaluate(data) : null;
+  const view = active === 'today' ? todayView({ data, baseline: forecastResult.baseline, records: sample ? null : records, sample, url }) :
+    active === 'money' ? '<div class="money">' + accountsScreen({ data, sample, records: sample ? null : records, url, banking: Boolean(signedIn && stub.bank) }) + '</div>' : planView(data, forecastResult, sample, url);
+  const name = tabs[active][0];
+  const stamp = sample ? 'Example · Dec 13, 2026' : [records?.effectiveDate && 'Records · ' + records.effectiveDate,
+    data.snapshotAsOf && 'Rentals · ' + data.snapshotAsOf.slice(0,10)].filter(Boolean).join(' · ');
+  const content = '<div class="mast"><h1>' +
+    name + '</h1>' + (stamp ? '<details class="brief"><summary>Data dates</summary>' + escape(stamp) + '</details>' : '') + '<span id="mode">' +
+    (sample ? 'Fictional UAT' : '') + '</span></div>' + view;
+  return alfredShell({base,active,sub:active==='today'?null:active==='money'?'accounts':'plan',signedIn,sample,content});
+}
+
+function screenReview({ base, screen, params, stub, data, sample, signedIn }) {
+  const [active, name, purpose, links, task] = screens[screen];
+  const url = path => pageUrl(base, path);
+  const mast = '<div class="mast"><h1>' + escape(name) + '</h1><span id="mode">' + (sample ? 'Fictional UAT' : '') + '</span></div>';
+  const ledger = moneyData(data, sample);
+  const baseline = () => evaluate(data).baseline;
+  const body = screen === 'calendar' ? calendarGrid(sample ? sampleHistory(ledger) : ledger, { month: params?.get('m'), today: data.flow?.today ?? new Date().toISOString().slice(0, 10), url }) +
+      // Muse finding #266-1: the 60-month forecast is open under the grid, not tucked away.
+      '<details class="cal-forecast" open><summary>Month by month · cash forecast</summary><p class="extra">The grid above shows posted transactions. The forecast below shows month-end balances, which stay pending until opening balances are recorded.</p>' + monthlyCalendar(data, baseline(), url) + '</details>' :
+    screen === 'transactions' ? transactionsScreen({ data: ledger, url, params, signedIn }) :
+    screen === 'budget' ? budgetScreen({ data, sample, baseline: baseline(), url, signedIn: signedIn && !sample && Boolean(stub?.saveLedger) }) :
+    screen === 'spending' ? spendingScreen({ data: ledger, sample, url, params }) :
+    screen === 'statements' ? statementsScreen({ data, baseline: baseline(), records: sample ? null : stub.masterData(), sample, url, params }) :
+    screen === 'safe' ? safeScreen({ data, baseline: baseline(), sample, url, compare: compareTransfer }) :
+    '<section class="book pending-screen"><h2>Coming next</h2><p>' + escape(purpose) + '</p><p class="copy">This screen is being built (' +
+    escape(task) + '). Nothing here is estimated or filled in yet.</p><div class="shortcuts">' +
+    links.map(([label, path]) => row(label, 'Where this lives today', '', url(path))).join('') + '</div></section>';
+  return alfredShell({ base, active, sub: screen, signedIn, sample, content: mast + '<div class="money' + (screen === 'transactions' || screen === 'calendar' ? ' one-col' : '') + '">' + body + '</div>' });
+}
+
+// Pinned under the toolbar on Money and Plan screens only (builder package §4).
+function subNav(url, active, sub) {
+  const items = subnav[active];
+  if (!items) return '';
+  return '<div class="subnav-bar"><div class="subnav" role="navigation" aria-label="' + tabs[active][0] + ' sections">' + items.map(([key, label, path]) =>
+    '<a href="' + escape(url(path)) + '"' + (key === sub ? ' aria-current="page"' : '') + '>' + label + '</a>').join('') + '</div></div>';
+}
+
+// Audit item 36: the static page shows the same shell (toolbar, theme, sub-tabs, nav) while data
+// loads, so nothing flashes bare. Only the content area says it's loading.
+export function loadingShell({ base, path, title, placement }) {
+  const [active, sub] = placement[path] ?? (path === '/' ? ['today'] : ['plan']);
+  const html = alfredShell({ base, active, sub, signedIn: 'loading', content: '<h1>' + escape(title) + '</h1><p role="status">Loading ' + escape(title) + '…</p><div class="placeholder" aria-hidden="true"></div><noscript>Personal CFO requires JavaScript.</noscript>' });
+  return html.replace('<main id="main">', '<main id="main" class="loading" data-route="' + escape(path) + '">');
+}
+
+export function alfredShell({base,active,sub,signedIn,sample,content=''}) {
+  const url = path => pageUrl(base, path);
+  const href = key => url('/?tab=' + key);
+  const start = symbols + '<a class="skip" href="#main">Skip to briefing</a><header><div class="bar"><a class="home" href="' +
+    escape(alfredHome) + '">' + icon('home') + 'Home</a><a class="brand" href="' + href('today') +
+    '">Personal CFO</a><button id="theme" class="icon" aria-label="Switch theme">' + icon('sun') + '</button>' +
+    // Audit item 36: while loading, hold the sign-out spot so the toolbar doesn't jump.
+    (signedIn === 'loading' ? '<span class="auth-pending" aria-hidden="true">Sign out</span>' : signedIn ? '<button type="button" data-sign-out>Sign out</button>' : '<a href="' + url('/sign-in') + '">Sign in</a>') + '</div></header>' +
+    subNav(url, active, sub) + '<div class="frame">' +
+    '<nav aria-label="Personal CFO">' + Object.entries(tabs).map(([key, [text, svg]]) => '<a href="' + href(key) + '"' +
+    (key === active ? ' aria-current="page"' : '') + '>' + icon(svg) + text + '</a>').join('') +
+    '<button class="ask" type="button" aria-haspopup="dialog" aria-controls="ask-alfred" data-alfred-ask>' + icon('alfred') + 'Ask Alfred</button></nav><main id="main">';
+  return start + content + '</main></div>' +
+    '<dialog id="ask-alfred" aria-labelledby="alfred-title"><div class="cap"><button class="icon" data-alfred-close aria-label="Close">' +
+    icon('close') + '</button></div><div class="alfred-questions"><h2 id="alfred-title">Ask Alfred</h2>' +
+    '<p class="copy">' + (sample ? 'Answers from fictional records only' : 'Answers from your saved data only') + ' · Read-only answers</p>' +
+    '<form data-alfred-question><label for="alfred-question">Ask about your plan</label><div class="question-input">' +
+    '<input id="alfred-question" name="question" type="text" maxlength="240" autocomplete="off" required placeholder="What is my independence date?">' +
+    '<button type="submit" aria-label="Show answer">' + icon('go') + '</button></div></form>' +
+    '<div class="suggested-questions" aria-label="Suggested questions">' +
+    Object.entries(topics).map(([key, title]) => '<button type="button" data-answer-topic="' + key + '">' + escape(title) + '</button>').join('') +
+    '</div><div class="alfred-answer" role="status" aria-live="polite" aria-atomic="true" data-alfred-answer></div></div></dialog>';
+}
+
+function bindAlfredQuestions(document, { base, data, stub, sample }) {
+  let forecast;
+  const dialog = document.getElementById('ask-alfred');
+  const form = dialog.querySelector('[data-alfred-question]');
+  const output = dialog.querySelector('[data-alfred-answer]');
+  const url = path => pageUrl(base, path);
+  const node = (tag, value) => {
+    const element = document.createElement(tag);
+    element.textContent = value;
+    return element;
+  };
+  function render(result, multi) {
+    output.append(node(multi ? 'h3' : 'h3', result.title));
+    // Audit item 24: same metadata on every answer: forecast, as-of month, destination.
+    if (result.basis) {
+      const basis = node('p', result.basis);
+      basis.className = 'sub';
+      output.append(basis);
+    }
+    output.append(node('p', result.explanation));
+    if (result.facts.length) {
+      const facts = document.createElement('dl');
+      for (const [label, value] of result.facts) {
+        const row = document.createElement('div');
+        row.append(node('dt', label), node('dd', value));
+        facts.append(row);
+      }
+      output.append(facts);
+    }
+    if (result.sources.length) {
+      output.append(node('h4', 'Sources'));
+      const sources = node('ul', '');
+      for (const { label, href } of result.sources) {
+        const link = node('a', label);
+        link.href = href;
+        const item = node('li', '');
+        item.append(link);
+        sources.append(item);
+      }
+      output.append(sources);
+    }
+  }
+  function answer(topics) {
+    // Reuse the records the authenticated router has already loaded. No external
+    // search, model call, browser storage, or additional data access is needed.
+    const list = (Array.isArray(topics) ? topics : [topics]);
+    if (list.some(t => t && t !== 'cash')) forecast ??= evaluate(data, null, Object.values(stub.decisions?.()?.entries ?? {}));
+    const context = { data, forecast, records: sample ? null : stub.masterData(), fictional: Boolean(sample), url, sample };
+    output.replaceChildren();
+    if (!list.length || !list[0]) render(answerWithMeta(null, context), false);
+    else {
+      if (list.length > 1) output.append(node('p', 'Your question has ' + list.length + ' parts. Each is answered below.'));
+      for (const topic of list) render(answerWithMeta(topic, context), list.length > 1);
+    }
+    const follow = node('button','Ask a follow-up');
+    follow.type='button';
+    follow.onclick=()=>{form.elements.question.focus();form.elements.question.select();};
+    output.append(follow);
+    output.scrollIntoView({ block: 'nearest' });
+  }
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    answer(classifyQuestions(form.elements.question.value));
+  });
+  for (const button of dialog.querySelectorAll('[data-answer-topic]')) {
+    button.onclick = () => answer(button.dataset.answerTopic);
+  }
+}
+
+export function bindAlfred(document, { base, data, stub, sample }) {
+  // Desktop wireframes put the sub-navigation under the page title instead of under
+  // the toolbar. CSS shows one copy per width, so only one is ever in the page outline.
+  const pinned = document.querySelector('.subnav-bar .subnav');
+  const head = document.querySelector('main .mast, main .screen-head');
+  if (pinned && head && !document.querySelector('.subnav.inline')) {
+    const inline = pinned.cloneNode(true);
+    inline.classList.add('inline');
+    head.after(inline);
+  }
+  const dialog = document.getElementById('ask-alfred');
+  const ask = document.querySelector('[data-alfred-ask]');
+  ask.onclick = () => {
+    if (!dialog.open) dialog.showModal();
+    dialog.querySelector('input').focus();
+  };
+  dialog.querySelector('[data-alfred-close]').onclick = () => dialog.close();
+  dialog.onclose = () => ask.focus();
+  bindAlfredQuestions(document, { base, data, stub, sample });
+  bindTheme(document);
+  const search = document.querySelector('[data-ledger-search]');
+  if (search) search.oninput = () => {
+    const matches = [...document.querySelectorAll('[data-transaction]')].filter(item => {
+      item.hidden = !item.textContent.toLowerCase().includes(search.value.trim().toLowerCase());
+      return !item.hidden;
+    });
+    document.querySelector('[data-empty]').hidden = matches.length > 0;
+  };
+  const result = document.querySelector('[data-result]');
+  if (!result || !sample) return;
+  const checkbox = document.querySelector('[data-late]');
+  const buttons = document.querySelectorAll('[data-protect]');
+  let protect = false;
+  function refresh() {
+    const { entries, low, gap } = compareTransfer(sample, { late: checkbox.checked, protect });
+    result.innerHTML = '<span class="sub">' + (protect || checkbox.checked ? 'Hypothetical' : 'Forecast') + ' · ' +
+      formatScheduleDay(low.date) + ' low</span><b>' + moneyCents(low.balance) + '</b><span class="' +
+      (gap ? 'warning' : 'quiet') + '">' + (gap ? moneyCents(gap) + ' below your ' + moneyCents(sample.floor ?? 300000) + ' floor' :
+        'At your ' + moneyCents(sample.floor ?? 300000) + ' floor · No extra cushion') + '</span>';
+    document.querySelector('[data-calendar]').innerHTML = entries.map(entry => '<div><dt>' +
+      formatScheduleDay(entry.date) + ' · ' + attr(entry.category) + '<br><small>' + signed(entry.amount) +
+      '</small></dt><dd>' + moneyCents(entry.balance) + '</dd></div>').join('');
+    for (const button of buttons) button.setAttribute('aria-pressed', String((button.dataset.protect === 'yes') === protect));
+  }
+  checkbox.onchange = refresh;
+  for (const button of buttons) button.onclick = () => {
+    protect = button.dataset.protect === 'yes';
+    refresh();
+  };
+  refresh();
+}
+
+
+export function bindTheme(document){
+  const theme = document.querySelector('#theme');
+  function setTheme(next) {
+    document.documentElement.dataset.theme = next;
+    theme.setAttribute('aria-label', next === 'dark' ? 'Switch to light theme' : 'Switch to dark theme');
+    // The icon shows the mode you would switch to: sun while dark, moon while light (#251).
+    theme.innerHTML = icon(next === 'dark' ? 'sun' : 'moon');
+  }
+  let preferred = matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark';
+  try { preferred = localStorage.getItem('dc-theme') === 'light' ? 'light' : localStorage.getItem('dc-theme') === 'dark' ? 'dark' : preferred; } catch {}
+  setTheme(preferred);
+  window.addEventListener('storage',event=>{
+    if(event.key==='dc-theme' && ['dark','light'].includes(event.newValue)) setTheme(event.newValue);
+  });
+  theme.onclick = () => {
+    const next = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+    setTheme(next);
+    try { localStorage.setItem('dc-theme', next); } catch {}
+  };
+}
