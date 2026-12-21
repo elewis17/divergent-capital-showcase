@@ -41,6 +41,7 @@ var APPS={"lease": {"name": "Real Estate Portfolio", "aliases": ["dealstack","re
 Object.keys(APPS).forEach(function(k){var a=APPS[k];if("path" in a)a.url=BASE+(UAT&&a.uatPath!==undefined?a.uatPath:a.path)});
 if(UAT){var ch=document.querySelector("a.company-home");if(ch)ch.href=BASE+"company/"}
 
+if(UAT){APPS.finance.url="/personal-cfo/";APPS.finance.status="Production";APPS.finance.name="Personal CFO (live)";APPS.finance.label="Open live Personal CFO";APPS.finance.detail="This opens production. Changes affect live records."}
 var ORDER=["capital","engineering","finance","lease","knowledge","future"];
 /* one search for the command input and the palette: case-insensitive substring on name and aliases */
 function filterDestinations(query){var q=String(query||"").trim().toLowerCase().replace(/^open\s+/,"");if(!q||q==="open")return ORDER.slice();return ORDER.filter(function(k){return[APPS[k].name].concat(APPS[k].aliases||[]).some(function(t){return t.toLowerCase().indexOf(q)!==-1})})}
