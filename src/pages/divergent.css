@@ -17,8 +17,10 @@
 .dc :focus-visible { outline: 2px solid currentColor; outline-offset: 5px; }
 .dc a { color: inherit; }
 .dc-header { display: flex; justify-content: space-between; align-items: center; gap: 1.5rem; min-height: 6rem; border-bottom: 1px solid var(--line); }
-.dc-wordmark { display: inline-grid; align-content: center; font-size: 1.3rem; line-height: .92; font-weight: 650; letter-spacing: -.075em; min-height: 44px; width: max-content; }
+.dc-home { display: inline-flex; align-items: center; justify-content: center; gap: .4rem; min-width: 44px; min-height: 44px; font-size: .84rem; }
+.dc-wordmark { margin-right: auto; display: inline-grid; align-content: center; font-size: 1.3rem; line-height: .92; font-weight: 650; letter-spacing: -.075em; min-height: 44px; width: max-content; }
 .dc-wordmark-cut { color: var(--forest); }
+.dc-header nav a { justify-content: center; min-width: 44px; }
 .dc-header nav, .dc-footer nav { display: flex; gap: clamp(1rem, 3.3vw, 3rem); align-items: center; }
 .dc-header nav a, .dc-footer nav a { display: inline-flex; align-items: center; min-height: 44px; font-size: .84rem; }
 .dc-header a:hover, .dc-footer a:hover { text-decoration: underline; text-underline-offset: .3em; }
@@ -88,8 +90,8 @@
   .dc-editorial, .dc-work-heading { grid-template-columns: 1fr 2.6fr; }
 }
 @media (max-width: 650px) {
-  .dc-header { min-height: unset; display: grid; gap: .3rem; padding-top: .65rem; }
-  .dc-header nav { width: 100%; justify-content: space-between; gap: .5rem; }
+  .dc-header { min-height: unset; display: grid; grid-template-columns: auto 1fr; gap: .3rem 1rem; padding-top: .65rem; }
+  .dc-header nav { grid-column: 1 / -1; width: 100%; justify-content: flex-start; gap: .5rem; }
   .dc-hero, .dc-editorial, .dc-work-heading, .dc-lease, .dc-contact { grid-template-columns: 1fr; }
   .dc-hero { padding-top: 1.35rem; }
   .dc-hero-copy { padding-right: 0; }
@@ -103,6 +105,10 @@
   .dc-footer > div { display: grid; grid-template-columns: 1fr auto; padding-block: 1rem; gap: .5rem 1rem; }
   .dc-footer p { grid-row: 2; }
   .dc-footer-top { justify-self: end; }
+}
+/* The headline's no-wrap line is wider than a 320px screen. */
+@media (max-width: 344px) {
+  .dc h1 { font-size: 3rem; }
 }
 @media (prefers-reduced-motion: reduce) {
   .dc *, .dc *::before, .dc *::after { transition: none !important; }

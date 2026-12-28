@@ -1,5 +1,5 @@
 import { useState, type FormEvent } from "react";
-import { ArrowDown, ArrowRight, ArrowUpRight } from "lucide-react";
+import { ArrowDown, ArrowRight, ArrowUpRight, House } from "lucide-react";
 import { Link } from "react-router-dom";
 import "./divergent.css";
 
@@ -38,6 +38,7 @@ export default function Index() {
     <div className="dc">
       <a className="dc-skip" href="#main">Skip to content</a>
       <header className="dc-header dc-shell">
+        <a className="dc-home" href={alfredHref}><House aria-hidden="true" />Home</a>
         <Wordmark />
         <nav aria-label="Main navigation">
           <a href="#approach">Approach</a>
