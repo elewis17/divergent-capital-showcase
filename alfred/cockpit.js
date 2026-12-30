@@ -14,7 +14,7 @@ addEventListener("pageshow", function(event) {
   if (event.persisted && !RM) replayArrival();
 });
 /* clock */
-function pad(x){return(x<10?"0":"")+x}function tick(){var d=new Date();document.getElementById("clock").textContent=pad(d.getHours())+":"+pad(d.getMinutes())+":"+pad(d.getSeconds());}tick();setInterval(tick,1000);
+function pad(x){return(x<10?"0":"")+x}function tick(){var d=new Date();document.getElementById("clock").textContent=pad(d.getHours())+":"+pad(d.getMinutes());}tick();setInterval(tick,1000);
 /* glow follows pointer */
 var glow=document.getElementById("glow");addEventListener("pointermove",function(e){glow.style.left=e.clientX+"px";glow.style.top=e.clientY+"px"},{passive:true});
 /* network */
