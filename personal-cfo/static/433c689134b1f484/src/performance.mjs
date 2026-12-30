@@ -1,0 +1,138 @@
+import {purposes} from './ledger.mjs';
+import {periodActivity,periodRange,propertyNames,balanceSheet,approvedCards,businessPlan,mortgageDebit,salaryCategory} from './money.mjs';
+import {cashPools} from './plan-facts.mjs';
+
+const finite=Number.isFinite;
+export const monthAt=(date,n)=>new Date(Date.UTC(+date.slice(0,4),+date.slice(5,7)-1+n,1)).toISOString().slice(0,7);
+export function scope(data,sample,params){
+  const today=sample?.history?.at(-1)?.[0]??data.flow?.today??new Date().toISOString().slice(0,10);
+  const period=['quarter','year'].includes(params?.get('period'))?params.get('period'):'month';
+  const names=data.propertyCashPlans?.length?data.propertyCashPlans.map(p=>p.name):propertyNames(data);
+  const properties=['Basement',...new Set(names.filter(n=>n&&!/basement/i.test(n)))];
+  const property=properties.includes(params?.get('property'))?params.get('property'):'';
+  const current=periodRange(period,today);
+  const prior=d=>monthAt(d,-12)+(d.endsWith('-02-29')?'-28':d.slice(7));
+  return {today,period,properties,property,current,previous:{from:prior(current.from),to:prior(today)}};
+}
+
+// Each statement value and its transaction detail use the same signed rows.
+export function performance(data,range,property=''){
+  const activity=periodActivity(data,range);
+  const lines={};
+  function add(key,item){(lines[key]??=[]).push(item);}
+  for(const item of activity){
+    const {row,group,tag}=item;
+    if(property && item.property!==property)continue;
+    if(group==='business'){
+      add('profit',item);
+      add(row.value<0?'rent':mortgageDebit(row,tag)?'mortgage':/fixed|hoa|association/i.test(tag.category)?'fixed':'expenses',item);
+      if(row.value<0)add('rent:'+item.property,item);
+    }else if(group==='income'&&row.value<0)add(salaryCategory(tag.category)?'salary':'other',item);
+    else if(group==='spending')add('spending',item);
+    else if(group==='transfer'&&row.name==='Financial Freedom'&&row.value<0){
+      const peers=activity.filter(i=>i.group==='transfer'&&i.row.name!==row.name&&
+        Number(i.row.value)===-Number(row.value)&&Math.abs(Date.parse(row.date)-Date.parse(i.row.date))<=3*86400000);
+      if(peers.length===1&&peers[0].row.name==='Personal')add('allocation',item);
+    }
+  }
+  lines.income=[...lines.salary??[],...lines.other??[],...lines.profit??[]];
+  lines.free=[...lines.income,...lines.spending??[]];
+  lines.remaining=[...lines.free,...lines.allocation??[]];
+  const incomplete=activity.some(i=>i.group==='review'||i.group==='credit'||!finite(Number(i.row.value))||i.row.value==null);
+  const available=!!lines.free.length;
+  function amount(key){
+    if(!available||incomplete&&(!lines[key]?.length||['income','free','remaining','profit'].includes(key))||property&&['allocation','remaining','salary','other','spending'].includes(key))return null;
+    const list=lines[key]??[];
+    if(!list.length&&!['profit','income','free','remaining'].includes(key))return null;
+    if(key==='remaining'&&!lines.allocation)return null;
+    return list.reduce((sum,i)=>sum+(lines.allocation?.includes(i)?1:-1)*Math.round(Number(i.row.value)*100),0)/100;
+  }
+  return {lines,amount,incomplete,available};
+}
+
+export function position(records,sample,data){
+  const sheet=balanceSheet(records,sample);
+  const cards=sample?sheet.liabilities.find(a=>a.label==='Cards')?.value:approvedCards(data.ledger);
+  const stamp=records?.effectiveDate?.slice(0,10);
+  const names=['Personal','Expense','Travel','Financial Freedom',...(data.propertyCashPlans??[]).map(p=>p.name)];
+  const balances=data.flow?.entries?.filter(e=>names.includes(e.name))??[];
+  const aligned=stamp&&cards?.date===stamp&&cards.basis==='as of'&&balances.length===names.length&&names.every(n=>balances.some(b=>b.name===n))&&
+    balances.every(e=>finite(e.value)&&e.date===stamp&&e.dateBasis!=='retrieved')&&!data.ledger?.observations?.some(o=>o.name==='Other · review');
+  const values=sheet.assets.map(a=>!sample&&a.label==='Cash'?(aligned?cashPools(data).all:null):a.value);
+  const assets=values.every(finite)?values.reduce((a,b)=>a+b,0):null;
+  const debt=sample?assets-sheet.netWorth:aligned?cards.value:null;
+  const worth=finite(assets)&&finite(debt)?assets-debt:null;
+  if(sample)return {assets,debt,worth,stamp};
+  const complete=names.every(n=>balances.filter(b=>b.name===n&&finite(b.value)&&b.date).length===1);
+  const cash=complete?cashPools(data).all:null;
+  const parts=[['Cash',cash],...sheet.assets.slice(1).map(a=>[a.label==='Properties'?'Property equity':a.label,a.value]),['Cards',cards?-cards.value:null]];
+  const estimate=stamp&&parts.every(([,v])=>finite(v))?parts.reduce((n,[,v])=>n+v,0):null;
+  const other=data.ledger?.observations?.some(o=>o.name==='Other · review');
+  const note=worth!=null?'':!complete?'Check missing cash accounts':!cards?'Check card balances':
+    !finite(estimate)?'Check investment and property records':'Partial estimate · equity and investments from '+stamp+' · latest cash and cards'+(other?' · unmapped accounts excluded':'');
+  // Reuse the same asset basis only across complete, comparable bank snapshots.
+  const points=new Map();
+  if(finite(estimate)){
+    const fixed=parts[1][1]+parts[2][1];
+    for(const bank of [...(data.ledger?.history??[]).map(h=>h.bank),data.ledger?.observations]){
+      if(!Array.isArray(bank))continue;
+      const inputs=names.map(n=>bank.filter(o=>o.name===n));
+      if(inputs.some(g=>g.length!==1||!finite(g[0].current)||!balances.some(b=>b.name===g[0].name&&data.ledger.balances?.[b.name]?.account===g[0].account&&g[0].account)))continue;
+      const card=approvedCards({...data.ledger,observations:bank});
+      if(!card||card.count!==cards.count||card.date.length!==10||card.date<stamp||!inputs.every(([o])=>(o.asOf||o.retrievedAt)?.slice(0,10)===card.date))continue;
+      points.set(card.date,Math.round((fixed+inputs.reduce((n,[o])=>n+o.current,0)-card.value)*100));
+    }
+  }
+  const history=[...points].sort(([a],[b])=>a.localeCompare(b));
+  return {assets,debt,worth,stamp,estimate,note,parts,history:history.at(-1)?.[1]===Math.round(estimate*100)?history:[]};
+}
+
+export function projection(row,property){
+  if(!row)return {};
+  if(property){
+    const r=row.rentals?.find(r=>r.name===property);
+    return {profit:property==='Basement'?row.basement:r?businessPlan({rentals:[r]}).profit:null};
+  }
+  const b=businessPlan(row);
+  const profit=b.profit-b.distributions;
+  const free=[row.w2,row.investmentCash,profit,row.spending].every(finite)?row.w2+row.investmentCash+profit-row.spending:null;
+  return {profit,free,safe:row.afterReserves,coverage:row.coverage};
+}
+
+// Bank balances form a separate view. Adding them to master assets could count the same money twice.
+export function connectedPosition(data) {
+  const {observations=[],bankMapping={},history=[]}=data.ledger??{};
+  const roles=new Set(purposes(data));
+  roles.delete('Other · review');
+  function snapshot(rows) {
+    const ids=new Set(), entries=new Map();
+    for(const {account,name,current,asOf,retrievedAt} of rows) {
+      if(!account)continue;
+      if(ids.has(account)){entries.delete(account);continue;}
+      ids.add(account);
+      const date=String(asOf||retrievedAt||'').slice(0,10);
+      if(!roles.has(name)||!finite(current)||(bankMapping[account]&&bankMapping[account]!==name)||
+        !/^\d{4}-\d\d-\d\d$/.test(date)||!finite(Date.parse(date))||new Date(date).toISOString().slice(0,10)!==date)continue;
+      entries.set(account,{name,date,cents:Math.round(current*100)*(name==='Credit card'?-1:1)});
+    }
+    const dates=[...entries.values()].map(e=>e.date).sort();
+    const cents=[...entries.values()].reduce((sum,e)=>sum+e.cents,0);
+    return {entries,cents,first:dates[0],last:dates.at(-1)};
+  }
+  const now=snapshot(observations);
+  const count=now.entries.size;
+  const excluded=new Set([...Object.keys(bankMapping),...observations.map(o=>o.account)]).size-count;
+  const groups=new Map(), points=new Map();
+  for(const {name,cents} of now.entries.values())groups.set(name,(groups.get(name)??0)+cents);
+  if(count&&now.first===now.last){
+    for(const {bank} of history){
+      if(!Array.isArray(bank)||bank.length!==count)continue;
+      const past=snapshot(bank);
+      if(past.first===past.last&&past.last<now.last&&[...now.entries].every(([id,e])=>past.entries.get(id)?.name===e.name))
+        points.set(past.last,past.cents);
+    }
+    points.set(now.last,now.cents);
+  }
+  return {count,excluded,first:now.first,last:now.last,total:count?now.cents/100:null,
+    parts:[...groups].map(([name,cents])=>[name,cents/100]),history:[...points].sort(([a],[b])=>a.localeCompare(b))};
+}

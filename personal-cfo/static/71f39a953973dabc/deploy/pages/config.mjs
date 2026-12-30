@@ -1,0 +1,1 @@
+export default {"supabaseUrl":"https://yndickmijniiyvnpyljm.supabase.co","anonKey":"eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJpc3MiOiJzdXBhYmFzZSIsInJlZiI6InluZGlja21pam5paXl2bnB5bGptIiwicm9sZSI6ImFub24iLCJpYXQiOjE3NjA0NTU4NzMsImV4cCI6MjA3NjAzMTg3M30.EZuc1k_WIuigKNB4H4487OqevImVt5cGKXBkd9AZ1Jc","prefix":"cfo_","live":true};
