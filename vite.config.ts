@@ -8,7 +8,7 @@ export default defineConfig(({ mode }) => ({
   // UAT preview is served from /uat/company/ on gh-pages; production stays at the root.
   base: mode === "uat" ? "/uat/company/" : "/",
   server: {
-    host: "::",
+    host: "127.0.0.1",
     port: 8080,
   },
   plugins: [
